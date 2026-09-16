@@ -3,6 +3,8 @@ package net.lerariemann.infinity.dimensions.features;
 import net.lerariemann.infinity.dimensions.RandomFeaturesList;
 import net.minecraft.nbt.NbtCompound;
 
+import java.util.Arrays;
+
 public class RandomMushroom extends RandomisedFeature {
     public RandomMushroom(RandomFeaturesList parent) {
         super(parent, "mushroom");
@@ -11,7 +13,9 @@ public class RandomMushroom extends RandomisedFeature {
     }
 
     void placement() {
-        addCountEveryLayer(1);
+        NbtCompound predicate = matchingBlocks(parent.surface_block.getString("Name"));
+        predicate.put("offset", offsetToNbt(Arrays.asList(0, -1, 0)));
+        addBlockPredicateFilter(predicate);
     }
 
     NbtCompound feature() {

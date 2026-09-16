@@ -8,14 +8,6 @@
           "feature": "minecraft:azalea_tree",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -35,14 +27,6 @@
         "feature": {
           "feature": "minecraft:birch",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -64,14 +48,6 @@
           "feature": "minecraft:birch_tall",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -91,14 +67,6 @@
         "feature": {
           "feature": "minecraft:cherry",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -120,14 +88,6 @@
           "feature": "minecraft:dark_oak",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -147,14 +107,6 @@
         "feature": {
           "feature": "minecraft:fancy_oak",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -176,14 +128,6 @@
           "feature": "minecraft:jungle_tree",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -203,14 +147,6 @@
         "feature": {
           "feature": "minecraft:mangrove",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -232,14 +168,6 @@
           "feature": "minecraft:mega_jungle_tree",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -259,14 +187,6 @@
         "feature": {
           "feature": "minecraft:mega_pine",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -288,14 +208,6 @@
           "feature": "minecraft:mega_spruce",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -315,14 +227,6 @@
         "feature": {
           "feature": "minecraft:oak",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -344,14 +248,6 @@
           "feature": "minecraft:pine",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -371,14 +267,6 @@
         "feature": {
           "feature": "minecraft:spruce",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -400,14 +288,6 @@
           "feature": "minecraft:swamp_oak",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -427,14 +307,6 @@
         "feature": {
           "feature": "minecraft:tall_mangrove",
           "placement": [
-            {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
             {
               "predicate": {
                 "offset": [
@@ -456,14 +328,6 @@
           "feature": "minecraft:huge_brown_mushroom",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -484,14 +348,6 @@
           "feature": "minecraft:huge_red_mushroom",
           "placement": [
             {
-              "count": 1,
-              "type": "minecraft:count_on_every_layer"
-            },
-            {
-              "type": "minecraft:surface_water_depth_filter",
-              "max_water_depth": 8
-            },
-            {
               "predicate": {
                 "offset": [
                   0,
@@ -510,14 +366,6 @@
     "default": {
       "feature": "minecraft:acacia",
       "placement": [
-        {
-          "count": 1,
-          "type": "minecraft:count_on_every_layer"
-        },
-        {
-          "type": "minecraft:surface_water_depth_filter",
-          "max_water_depth": 8
-        },
         {
           "predicate": {
             "offset": [

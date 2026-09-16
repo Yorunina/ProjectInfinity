@@ -21,8 +21,6 @@ public class RandomTree extends RandomisedFeature {
     void placement() {
         NbtCompound predicate = matchingBlocks(parent.surface_block.getString("Name"));
         predicate.put("offset", offsetToNbt(Arrays.asList(0, -1, 0)));
-        addCountEveryLayer(1);
-        addWaterDepthFilter((int) Math.floor(random.nextExponential()*4));
         addBlockPredicateFilter(predicate);
     }
 

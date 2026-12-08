@@ -48,7 +48,12 @@
         "fluid_level_floodedness": 0.0
       },
       "surface_rule": {
-        "type": "infinity:backrooms"
+        "type": "infinity:backrooms",
+        "floor": "chisel:backrooms_carpet_plain",
+        "wall": "chisel:backrooms_wallpaper",
+        "light": "chisel:backrooms_light_lit",
+        "ceiling": "chisel:backrooms_ceiling",
+        "filler": "minecraft:obsidian"
       }
     },
     "biome_source": {

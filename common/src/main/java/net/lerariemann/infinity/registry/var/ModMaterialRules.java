@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.architectury.registry.registries.DeferredRegister;
+import net.lerariemann.infinity.InfinityMod;
 import net.lerariemann.infinity.registry.core.ModBlocks;
 import net.lerariemann.infinity.registry.var.rules.CubeMaterial;
 import net.lerariemann.infinity.registry.var.rules.PerfectionMaterial;
@@ -158,12 +159,31 @@ public class ModMaterialRules {
     }
 
     public static class Backrooms implements MaterialRules.BlockStateRule {
-        static final BlockState floor = Blocks.MUSHROOM_STEM.getDefaultState();
-        static final BlockState wall = Blocks.SMOOTH_SANDSTONE.getDefaultState();
-        static final BlockState light = Blocks.OCHRE_FROGLIGHT.getDefaultState();
-        static final BlockState ceiling = Blocks.SMOOTH_SANDSTONE.getDefaultState();
+        final BlockState floor;
+        final BlockState wall;
+        final BlockState light;
+        final BlockState ceiling;
         static final BlockState air = Blocks.AIR.getDefaultState();
-        static final BlockState filler = Blocks.OBSIDIAN.getDefaultState();
+        final BlockState filler;
+
+        Backrooms(Rule rule) {
+            floor = resolveBlock(rule.floor, "floor", "minecraft:mushroom_stem", Blocks.MUSHROOM_STEM.getDefaultState());
+            wall = resolveBlock(rule.wall, "wall", "minecraft:smooth_sandstone", Blocks.SMOOTH_SANDSTONE.getDefaultState());
+            light = resolveBlock(rule.light, "light", "minecraft:ochre_froglight", Blocks.OCHRE_FROGLIGHT.getDefaultState());
+            ceiling = resolveBlock(rule.ceiling, "ceiling", "minecraft:smooth_sandstone", Blocks.SMOOTH_SANDSTONE.getDefaultState());
+            filler = resolveBlock(rule.filler, "filler", "minecraft:obsidian", Blocks.OBSIDIAN.getDefaultState());
+        }
+
+        static BlockState resolveBlock(String value, String key, String defaultId, BlockState fallback) {
+            try {
+                Identifier id = new Identifier(value);
+                if (Registries.BLOCK.containsId(id)) return Registries.BLOCK.get(id).getDefaultState();
+            } catch (RuntimeException ignored) {
+            }
+            InfinityMod.LOGGER.warn("Invalid Backrooms block {}={}, using {}", key, value, defaultId);
+            return fallback;
+        }
+
         int normalize(int x, int size) {
             int a = Math.abs(x < 0 ? x+1 : x) % size;
             return (x < 0) ? size - 1 - a : a;
@@ -209,18 +229,24 @@ public class ModMaterialRules {
             return filler;
         }
 
-        enum Rule implements MaterialRules.MaterialRule {
-            INSTANCE;
-            static final CodecHolder<Backrooms.Rule> CODEC = CodecHolder.of(MapCodec.unit(INSTANCE));
+        record Rule(String floor, String wall, String light, String ceiling, String filler) implements MaterialRules.MaterialRule {
+            static final CodecHolder<Backrooms.Rule> CODEC = CodecHolder.of(RecordCodecBuilder.mapCodec(instance -> instance.group(
+                    Codec.STRING.fieldOf("floor").orElse("minecraft:mushroom_stem").forGetter(Rule::floor),
+                    Codec.STRING.fieldOf("wall").orElse("minecraft:smooth_sandstone").forGetter(Rule::wall),
+                    Codec.STRING.fieldOf("light").orElse("minecraft:ochre_froglight").forGetter(Rule::light),
+                    Codec.STRING.fieldOf("ceiling").orElse("minecraft:smooth_sandstone").forGetter(Rule::ceiling),
+                    Codec.STRING.fieldOf("filler").orElse("minecraft:obsidian").forGetter(Rule::filler)
+            ).apply(instance, Rule::new)));
             @Override
             public CodecHolder<? extends MaterialRules.MaterialRule> codec() {
                 return CODEC;
             }
             @Override
             public MaterialRules.BlockStateRule apply(MaterialRules.MaterialRuleContext materialRuleContext) {
-                return new Backrooms();
+                return new Backrooms(this);
             }
         }
+
     }
 
     public static class Nexus implements MaterialRules.BlockStateRule

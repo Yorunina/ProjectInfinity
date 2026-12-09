@@ -49,10 +49,10 @@
       },
       "surface_rule": {
         "type": "infinity:backrooms",
-        "floor": "chisel:backrooms_carpet_plain",
-        "wall": "chisel:backrooms_wallpaper",
-        "light": "chisel:backrooms_light_lit",
-        "ceiling": "chisel:backrooms_ceiling",
+        "floor": "chisel:backrooms_carpet/plain",
+        "wall": "chisel:backrooms/wallpaper",
+        "light": "chisel:backrooms_light/lit",
+        "ceiling": "chisel:backrooms/ceiling",
         "filler": "minecraft:obsidian"
       }
     },

@@ -139,7 +139,15 @@ public class ModPayloads {
                 biomeids.add(buf.readIdentifier());
                 biomes.add(buf.readNbt());
             }
-            client.execute(() -> (new DimensionGrabber(client.getNetworkHandler().getRegistryManager())).grab_for_client(id, optiondata, biomeids, biomes));
+            if ((optiondata == null || optiondata.isEmpty()) && biomes.isEmpty()) {
+                return;
+            }
+            NbtCompound dimTypeData = optiondata != null ? optiondata : new NbtCompound();
+            client.execute(() -> {
+                if (client.getNetworkHandler() != null) {
+                    (new DimensionGrabber(client.getNetworkHandler().getRegistryManager())).grab_for_client(id, dimTypeData, biomeids, biomes);
+                }
+            });
         });
         PlatformMethods.registerClientPacketReceiver(ModPayloads.SHADER_RELOAD, (buf) -> {
             receiveShader(MinecraftClient.getInstance(), MinecraftClient.getInstance().getNetworkHandler(), buf);

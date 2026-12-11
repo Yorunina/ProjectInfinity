@@ -11,8 +11,10 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.WorldSavePath;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.World;
+import net.minecraft.world.dimension.DimensionType;
 import org.apache.logging.log4j.LogManager;
 import org.joml.Vector3f;
 
@@ -81,6 +83,17 @@ public class InfinityOptions {
 
     public double getTimeScale() {
         return test(data, "time_scale", 1.0);
+    }
+    public static float getSkyAngle(World world, InfinityOptions options) {
+        DimensionType dim = world.getDimension();
+        double timeScale = nullSafe(options).getTimeScale();
+        if (timeScale == 1.0) {
+            return dim.getSkyAngle(world.getLunarTime());
+        }
+        long time = dim.fixedTime().orElse(world.getLunarTime());
+        double d = MathHelper.fractionalPart(timeScale * (double) time / 24000.0 - 0.25);
+        double e = 0.5 - Math.cos(d * Math.PI) / 2.0;
+        return (float) (d * 2.0 + e) / 3.0f;
     }
     public double getMavity() {
         return test(data, "mavity", 1.0);

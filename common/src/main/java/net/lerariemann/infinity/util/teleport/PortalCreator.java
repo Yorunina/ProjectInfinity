@@ -1,5 +1,12 @@
 package net.lerariemann.infinity.util.teleport;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
 import net.lerariemann.infinity.InfinityMod;
 import net.lerariemann.infinity.access.MinecraftServerAccess;
 import net.lerariemann.infinity.block.custom.Boopable;
@@ -8,6 +15,7 @@ import net.lerariemann.infinity.block.entity.InfinityPortalBlockEntity;
 import net.lerariemann.infinity.compat.CreateCompat;
 import net.lerariemann.infinity.compat.kubejs.Events;
 import net.lerariemann.infinity.dimensions.RandomDimension;
+import net.lerariemann.infinity.options.InfinityOptions;
 import net.lerariemann.infinity.options.PortalColorApplier;
 import net.lerariemann.infinity.registry.core.ModBlocks;
 import net.lerariemann.infinity.registry.var.ModCriteria;
@@ -30,9 +38,12 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.nbt.NbtString;
+import net.minecraft.nbt.StringNbtReader;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.RegistryOps;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -47,12 +58,23 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.world.BlockLocating;
 import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
+import net.minecraft.world.dimension.DimensionOptions;
+import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static net.lerariemann.infinity.util.InfinityMethods.isCreateLoaded;
 
@@ -204,6 +226,240 @@ public interface PortalCreator {
         ((MinecraftServerAccess) (server)).infinity$addWorld(key, (new DimensionGrabber(server.getRegistryManager())).grab_all(d));
         server.getPlayerManager().getPlayerList().forEach(a -> sendNewWorld(a, id, d));
         return true;
+    }
+
+    /**
+     * Adds an already-instantiated DimensionOptions JSON string without dynamic worldgen registration.
+     */
+    static boolean tryAddInfinityDimension(MinecraftServer server, Identifier id, String dimensionJson) {
+        return tryAddInfinityDimension(server, id, dimensionJson, null);
+    }
+
+    /**
+     * Adds an already-instantiated DimensionOptions JSON string with optional InfinityOptions JSON string.
+     */
+    static boolean tryAddInfinityDimension(MinecraftServer server, Identifier id, String dimensionJson, @Nullable String optionsJson) {
+        JsonObject dimensionData = parseJsonObject(dimensionJson, "dimension", id);
+        if (dimensionData == null) return false;
+
+        JsonObject optionsData = null;
+        if (optionsJson != null && !optionsJson.isBlank()) {
+            optionsData = parseJsonObject(optionsJson, "options", id);
+            if (optionsData == null) return false;
+        }
+        return tryAddInfinityDimensionFromJson(server, id, dimensionData, optionsData);
+    }
+
+    /**
+     * Adds an already-instantiated DimensionOptions JSON object with optional InfinityOptions JSON object.
+     * Decodes and validates everything in memory before writing minimal datapack files for restart recovery.
+     */
+    static boolean tryAddInfinityDimensionFromJson(MinecraftServer server, Identifier id, JsonObject dimensionData, @Nullable JsonObject optionsData) {
+        if (server == null || id == null || dimensionData == null) return false;
+        if (((MinecraftServerAccess) server).infinity$needsInvocation()) return false;
+        if (!RandomProvider.rule("runtimeGenerationEnabled")) return false;
+        if (!InfinityMod.MOD_ID.equals(id.getNamespace())) return false;
+
+        String dimPath = id.getPath();
+        if (dimPath.isEmpty() || InfinityMod.MOD_ID.equals(dimPath)
+                || dimPath.contains("/") || dimPath.contains("\\") || dimPath.contains("..")) {
+            InfinityMod.LOGGER.warn("Rejected invalid custom dimension id: {}", id);
+            return false;
+        }
+
+        RegistryKey<World> key = RegistryKey.of(RegistryKeys.WORLD, id);
+        if (((MinecraftServerAccess) server).infinity$hasToAdd(key) || server.getWorld(key) != null) return false;
+
+        Path datapacksDir = server.getSavePath(WorldSavePath.DATAPACKS);
+        Path root = datapacksDir.resolve(dimPath);
+        if (Files.exists(root)) {
+            InfinityMod.LOGGER.warn("Refused to overwrite existing datapack directory for dimension {}: {}", id, root);
+            return false;
+        }
+
+        JsonElement typeElement = dimensionData.get("type");
+        if (typeElement == null || !typeElement.isJsonPrimitive() || !typeElement.getAsJsonPrimitive().isString()) {
+            InfinityMod.LOGGER.warn("Custom dimension {} must reference a registered dimension_type ID string", id);
+            return false;
+        }
+
+        RegistryOps<JsonElement> registryOps = RegistryOps.of(JsonOps.INSTANCE, server.getRegistryManager());
+        DataResult<DimensionOptions> decoded = DimensionOptions.CODEC.parse(registryOps, dimensionData);
+        if (decoded.result().isEmpty()) {
+            String error = decoded.error().map(DataResult.PartialResult::message).orElse("unknown decode error");
+            InfinityMod.LOGGER.warn("Failed to decode DimensionOptions for {}: {}", id, error);
+            return false;
+        }
+
+        DimensionOptions dimensionOptions = decoded.result().get();
+        if (dimensionOptions.dimensionTypeEntry().getKey().isEmpty()) {
+            InfinityMod.LOGGER.warn("Custom dimension {} must use a registered DimensionType", id);
+            return false;
+        }
+        for (RegistryEntry<Biome> biome : dimensionOptions.chunkGenerator().getBiomeSource().getBiomes()) {
+            if (biome.getKey().isEmpty()) {
+                InfinityMod.LOGGER.warn("Custom dimension {} contains an unregistered inline Biome", id);
+                return false;
+            }
+        }
+
+        String optionsText = null;
+        if (optionsData != null && optionsData.size() > 0) {
+            optionsText = validateOptionsJson(optionsData, id);
+            if (optionsText == null) return false;
+        }
+
+        Path stagingDir = null;
+        try {
+            Files.createDirectories(datapacksDir);
+            stagingDir = Files.createTempDirectory(datapacksDir, ".infinity-tmp-");
+            Path dataDir = stagingDir.resolve("data").resolve(InfinityMod.MOD_ID);
+            CommonIO.write(dimensionData.toString(), dataDir.resolve("dimension"), dimPath + ".json");
+            if (optionsText != null) {
+                CommonIO.write(optionsText, dataDir, "options.json");
+            }
+            CommonIO.write(buildPackMcmetaJson(id), stagingDir, "pack.mcmeta");
+
+            moveDirectoryAtomically(stagingDir, root);
+            stagingDir = null;
+        } catch (IOException | RuntimeException e) {
+            InfinityMod.LOGGER.error("Failed to write datapack for custom dimension {}", id, e);
+            if (stagingDir != null) {
+                deleteDirectoryQuietly(stagingDir);
+            }
+            return false;
+        }
+
+        return registerCustomDimension(
+                id,
+                root,
+                () -> ((MinecraftServerAccess) server).infinity$addWorld(key, dimensionOptions),
+                () -> isWorldRegistered(server, key)
+        );
+    }
+
+    private static boolean isWorldRegistered(MinecraftServer server, RegistryKey<World> key) {
+        return server.getWorld(key) != null || ((MinecraftServerAccess) server).infinity$hasToAdd(key);
+    }
+
+    private static boolean registerCustomDimension(Identifier id, Path root, Runnable addWorldAction, BooleanSupplier isRegisteredCheck) {
+        try {
+            addWorldAction.run();
+            return true;
+        } catch (Exception e) {
+            if (isRegisteredCheck.getAsBoolean()) {
+                InfinityMod.LOGGER.error(
+                        "Custom dimension {} was already added to server before world load exception; keeping datapack directory {} and returning success",
+                        id, root, e);
+                return true;
+            }
+            InfinityMod.LOGGER.error("Failed to register custom dimension {}; cleaning up datapack directory {}", id, root, e);
+            deleteDirectoryQuietly(root);
+            return false;
+        }
+    }
+
+    private static void moveDirectoryAtomically(Path source, Path target) throws IOException {
+        if (Files.exists(target)) {
+            throw new FileAlreadyExistsException(target.toString());
+        }
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target);
+        }
+    }
+
+    private static void deleteDirectoryQuietly(Path dir) {
+        if (!Files.exists(dir)) return;
+        try (Stream<Path> walk = Files.walk(dir)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            InfinityMod.LOGGER.warn("Failed to clean up datapack directory {}: {}", dir, e.getMessage());
+        }
+    }
+
+    private static @Nullable JsonObject parseJsonObject(@Nullable String json, String label, @Nullable Identifier id) {
+        if (json == null || json.isBlank()) {
+            InfinityMod.LOGGER.warn("Empty {} JSON for dimension {}", label, id);
+            return null;
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(json);
+            if (!parsed.isJsonObject()) {
+                InfinityMod.LOGGER.warn("Expected {} JSON object for dimension {}", label, id);
+                return null;
+            }
+            return parsed.getAsJsonObject();
+        } catch (JsonParseException e) {
+            InfinityMod.LOGGER.warn("Malformed {} JSON for dimension {}: {}", label, id, e.getMessage());
+            return null;
+        }
+    }
+
+    private static @Nullable String validateOptionsJson(JsonObject optionsData, Identifier id) {
+        if (containsJsonNull(optionsData)) {
+            InfinityMod.LOGGER.warn("Custom dimension {} options JSON must not contain null values", id);
+            return null;
+        }
+        String optionsText = optionsData.toString();
+        try {
+            NbtCompound optionsNbt = StringNbtReader.parse(optionsText);
+            if (optionsNbt.contains("solar_texture", NbtElement.STRING_TYPE)
+                    && Identifier.tryParse(optionsNbt.getString("solar_texture")) == null) {
+                InfinityMod.LOGGER.warn("Invalid solar_texture in options for dimension {}", id);
+                return null;
+            }
+            if (optionsNbt.contains("moons", NbtElement.LIST_TYPE)) {
+                NbtList moons = optionsNbt.getList("moons", NbtElement.COMPOUND_TYPE);
+                for (int i = 0; i < moons.size(); i++) {
+                    NbtCompound moon = moons.getCompound(i);
+                    if (moon.contains("lunar_texture", NbtElement.STRING_TYPE)
+                            && Identifier.tryParse(moon.getString("lunar_texture")) == null) {
+                        InfinityMod.LOGGER.warn("Invalid lunar_texture in options for dimension {}", id);
+                        return null;
+                    }
+                }
+            }
+            if (optionsNbt.contains("portal_color", NbtElement.COMPOUND_TYPE)) {
+                NbtCompound portalColor = optionsNbt.getCompound("portal_color");
+                if ("checker".equals(portalColor.getString("type"))
+                        && portalColor.getList("values", NbtElement.INT_TYPE).isEmpty()) {
+                    InfinityMod.LOGGER.warn("Empty checker portal_color values in options for dimension {}", id);
+                    return null;
+                }
+            }
+            new InfinityOptions(optionsNbt);
+            return optionsText;
+        } catch (CommandSyntaxException | RuntimeException e) {
+            InfinityMod.LOGGER.warn("Invalid options JSON for dimension {}: {}", id, e.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean containsJsonNull(JsonElement element) {
+        if (element.isJsonNull()) return true;
+        if (element.isJsonObject()) {
+            for (var entry : element.getAsJsonObject().entrySet()) {
+                if (containsJsonNull(entry.getValue())) return true;
+            }
+        } else if (element.isJsonArray()) {
+            for (JsonElement item : element.getAsJsonArray()) {
+                if (containsJsonNull(item)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static String buildPackMcmetaJson(Identifier id) {
+        JsonObject metadata = new JsonObject();
+        metadata.addProperty("pack_format", 15);
+        metadata.addProperty("description", "Dimension " + id);
+        JsonObject pack = new JsonObject();
+        pack.add("pack", metadata);
+        return pack.toString();
     }
 
     /**

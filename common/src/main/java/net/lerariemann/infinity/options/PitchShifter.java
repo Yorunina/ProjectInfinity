@@ -37,7 +37,7 @@ public interface PitchShifter {
     }
 
     static float getFloat(NbtCompound comp, String s) {
-        if (!comp.contains(s, NbtElement.FLOAT_TYPE)) return 1;
+        if (!comp.contains(s, NbtElement.NUMBER_TYPE)) return 1;
         return comp.getFloat(s);
     }
 }

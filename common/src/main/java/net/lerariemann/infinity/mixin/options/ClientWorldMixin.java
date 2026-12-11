@@ -34,12 +34,16 @@ public abstract class ClientWorldMixin extends World implements InfinityOptionsA
     }
 
     @Override
+    public float getSkyAngle(float tickDelta) {
+        return InfinityOptions.getSkyAngle(this, infinity$options);
+    }
+
+    @Override
     public InfinityOptions infinity$getOptions() {
         return InfinityOptions.nullSafe(infinity$options);
     }
     @Override
     public void infinity$setOptions(InfinityOptions options) {
         infinity$options = options;
-        ((InfinityOptionsAccess)(Object) getDimension()).infinity$setOptions(options);
     }
 }

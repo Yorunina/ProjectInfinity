@@ -53,9 +53,12 @@ public abstract class ServerWorldMixin extends World implements StructureWorldAc
     @Inject(method = "<init>", at = @At("TAIL"))
     private void injected(MinecraftServer server, Executor workerExecutor, LevelStorage.Session session, ServerWorldProperties properties, RegistryKey<World> worldKey, DimensionOptions dimensionOptions, WorldGenerationProgressListener worldGenerationProgressListener, boolean debugWorld, long seed, List<Spawner> spawners, boolean shouldTickTime, RandomSequencesState randomSequencesState, CallbackInfo ci) {
         infinity$options = InfinityOptions.generate(server, worldKey.getValue());
-        DimensionType t = getDimension();
-        ((InfinityOptionsAccess)(Object)t).infinity$setOptions(infinity$options);
         infinity$timebombProgress = 0;
+    }
+
+    @Override
+    public float getSkyAngle(float tickDelta) {
+        return InfinityOptions.getSkyAngle(this, infinity$options);
     }
 
     @Inject(method = "tick", at = @At("TAIL"))

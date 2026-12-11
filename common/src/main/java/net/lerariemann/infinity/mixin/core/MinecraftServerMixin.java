@@ -109,7 +109,7 @@ public abstract class MinecraftServerMixin implements MinecraftServerAccess {
         infinity$worldsToAdd.put(key, world);
         ((MinecraftServer) (Object) this).send(createTask(() -> {
             worlds.put(key, world);
-            infinity$worldsToAdd.clear();
+            infinity$worldsToAdd.remove(key);
         }));
         // Invoke load world event for listeners.
         PlatformMethods.onWorldLoad(this, world);

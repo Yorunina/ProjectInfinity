@@ -23,7 +23,7 @@ public record EffectGiver(RegistryEntry<StatusEffect> id, int duration, int ampl
         if (data.contains("id")) return new EffectGiver(effectOf(data.getString("id")),
                 NbtUtils.test(data, "duration", 300),
                 NbtUtils.test(data, "amplifier", 0),
-                Math.min(NbtUtils.test(data, "cooldown", 100), 100));
+                Math.max(1, Math.min(NbtUtils.test(data, "cooldown", 100), 100)));
         return new EffectGiver(null, 0,0,200);
     }
 

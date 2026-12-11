@@ -18,13 +18,13 @@ public interface NbtUtils {
         return data.contains(key, NbtElement.COMPOUND_TYPE) ? data.getCompound(key) : def;
     }
     static float test(NbtCompound data, String key, float def) {
-        return data.contains(key, NbtElement.DOUBLE_TYPE) ? data.getFloat(key) : def;
+        return data.contains(key, NbtElement.NUMBER_TYPE) ? data.getFloat(key) : def;
     }
     static int test(NbtCompound data, String key, int def) {
         return data.contains(key, NbtElement.INT_TYPE) ? data.getInt(key) : def;
     }
     static double test(NbtCompound data, String key, double def) {
-        return data.contains(key, NbtElement.DOUBLE_TYPE) ? data.getDouble(key) : def;
+        return data.contains(key, NbtElement.NUMBER_TYPE) ? data.getDouble(key) : def;
     }
     static boolean test(NbtCompound data, String key, boolean def) {
         return data.contains(key) ? data.getBoolean(key) : def;

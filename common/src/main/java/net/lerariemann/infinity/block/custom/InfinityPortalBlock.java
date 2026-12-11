@@ -3,6 +3,7 @@ package net.lerariemann.infinity.block.custom;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.lerariemann.infinity.InfinityMod;
+import net.lerariemann.infinity.access.MinecraftServerAccess;
 import net.lerariemann.infinity.access.Timebombable;
 import net.lerariemann.infinity.block.entity.InfinityPortalBlockEntity;
 import net.lerariemann.infinity.compat.kubejs.Events;
@@ -137,8 +138,11 @@ public class InfinityPortalBlock extends NetherPortalBlock implements BlockEntit
                 ModItemFunctions.checkCollisionRecipes(world, e, ModItemFunctions.PORTAL_CRAFTING_TYPE.get(), putKeyComponents(e.getStack().getItem(), ipbe.getDimension()));
             }
             if (entity instanceof PlayerEntity player) {
-                ServerWorld world1 = server.getWorld(RegistryKey.of(RegistryKeys.WORLD, ipbe.getDimension()));
-                if ((world1 == null) || !ipbe.isOpen()) {
+                RegistryKey<World> key = RegistryKey.of(RegistryKeys.WORLD, ipbe.getDimension());
+                ServerWorld world1 = server.getWorld(key);
+                if (world1 == null && ((MinecraftServerAccess) server).infinity$hasToAdd(key)) {
+                    // Dimension is queued to be added at end of current tick; skip re-opening/stat increase.
+                } else if ((world1 == null) || !ipbe.isOpen()) {
                     PortalCreator.openWithStatIncrease(player, server, world, pos);
                 } else {
                     Timebombable tw = (Timebombable) world1;
@@ -152,14 +156,28 @@ public class InfinityPortalBlock extends NetherPortalBlock implements BlockEntit
         if (!bl.get()) super.onEntityCollision(state, w, pos, entity);
     }
 
+    private static boolean isWorldPendingAdd(@Nullable MinecraftServer server, @Nullable InfinityPortalBlockEntity npbe) {
+        return server != null
+                && npbe != null
+                && npbe.getDimension() != null
+                && ((MinecraftServerAccess) server).infinity$hasToAdd(RegistryKey.of(RegistryKeys.WORLD, npbe.getDimension()));
+    }
+
     /**
      * A portal should be open if and only if it has a valid destination. These functions are here to ensure it
      */
     public static void tryUpdateOpenStatus(InfinityPortalBlockEntity npbe, ServerWorld worldFrom, MinecraftServer server, BlockPos pos) {
-        tryUpdateOpenStatus(npbe, worldFrom, server.getWorld(RegistryKey.of(RegistryKeys.WORLD, npbe.getDimension())), pos);
+        ServerWorld worldTo = server.getWorld(RegistryKey.of(RegistryKeys.WORLD, npbe.getDimension()));
+        if (worldTo == null && isWorldPendingAdd(server, npbe)) {
+            return;
+        }
+        tryUpdateOpenStatus(npbe, worldFrom, worldTo, pos);
     }
 
     public static void tryUpdateOpenStatus(InfinityPortalBlockEntity npbe, ServerWorld worldFrom, ServerWorld worldTo, BlockPos pos) {
+        if (worldTo == null && isWorldPendingAdd(worldFrom != null ? worldFrom.getServer() : null, npbe)) {
+            return;
+        }
         if (!npbe.isOpen() ^ worldTo == null) {
             PortalCreator.modifyPortalRecursive(worldFrom, pos,
                     new PortalCreator.PortalModifier(e -> e.setOpen(!npbe.isOpen())));
@@ -215,7 +233,9 @@ public class InfinityPortalBlock extends NetherPortalBlock implements BlockEntit
                 player.sendMessage(Text.translatable("error.infinity.portal.deleted"));
             else InfinityMethods.sendUnexpectedError(player, "portal");
         }
-        else player.sendMessage(Text.translatable("error.infinity.portal.null"));
+        else if (!isWorldPendingAdd(worldFrom != null ? worldFrom.getServer() : null, ipbe)) {
+            player.sendMessage(Text.translatable("error.infinity.portal.null"));
+        }
     }
 
     /**

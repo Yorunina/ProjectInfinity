@@ -74,6 +74,8 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static net.lerariemann.infinity.util.InfinityMethods.isCreateLoaded;
@@ -93,7 +95,7 @@ public interface PortalCreator {
             return false;
         }
 
-        boolean dimensionExistsAlready = server.getWorldRegistryKeys().contains(RegistryKey.of(RegistryKeys.WORLD, dimName));
+        boolean dimensionExistsAlready = isWorldRegistered(server, RegistryKey.of(RegistryKeys.WORLD, dimName));
         // 为了保证下界传送门方块一定变成 InfinityPortalBlock
         BlockState blockState = world.getBlockState(pos);
         if (blockState.getBlock() instanceof NetherPortalBlock) {
@@ -121,7 +123,7 @@ public interface PortalCreator {
     }
 
     static void addInfinityDimensionIfNotExists(MinecraftServer server, Identifier dimName) {
-        if (!server.getWorldRegistryKeys().contains(RegistryKey.of(RegistryKeys.WORLD, dimName))) {
+        if (!isWorldRegistered(server, RegistryKey.of(RegistryKeys.WORLD, dimName))) {
             tryAddInfinityDimension(server, dimName);
         }
     }
@@ -194,7 +196,10 @@ public interface PortalCreator {
     }
 
     static PortalModifierUnion forInitialSetupping(ServerWorld world, BlockPos pos, Identifier id, boolean open) {
-        PortalColorApplier applier = PortalColorApplier.of(id, world.getServer());
+        return forInitialSetupping(world, pos, id, open, PortalColorApplier.of(id, world.getServer()));
+    }
+
+    private static PortalModifierUnion forInitialSetupping(ServerWorld world, BlockPos pos, Identifier id, boolean open, PortalColorApplier applier) {
         PortalModifierUnion union = new PortalModifierUnion()
                 .addSetupper(infPortalSetupper(world, pos))
                 .addModifier(nbpe -> nbpe.setDimension(id))
@@ -229,16 +234,11 @@ public interface PortalCreator {
     }
 
     /**
-     * Adds an already-instantiated DimensionOptions JSON string without dynamic worldgen registration.
-     */
-    static boolean tryAddInfinityDimension(MinecraftServer server, Identifier id, String dimensionJson) {
-        return tryAddInfinityDimension(server, id, dimensionJson, null);
-    }
-
-    /**
      * Adds an already-instantiated DimensionOptions JSON string with optional InfinityOptions JSON string.
+     * Decodes and validates everything in memory before writing minimal datapack files for restart recovery.
      */
-    static boolean tryAddInfinityDimension(MinecraftServer server, Identifier id, String dimensionJson, @Nullable String optionsJson) {
+    static boolean tryAddCustomDimension(MinecraftServer server, Identifier id, String dimensionJson, @Nullable String optionsJson) {
+        if (server == null || id == null) return false;
         JsonObject dimensionData = parseJsonObject(dimensionJson, "dimension", id);
         if (dimensionData == null) return false;
 
@@ -247,40 +247,83 @@ public interface PortalCreator {
             optionsData = parseJsonObject(optionsJson, "options", id);
             if (optionsData == null) return false;
         }
-        return tryAddInfinityDimensionFromJson(server, id, dimensionData, optionsData);
+        return addCustomDimensionInternal(server, id, dimensionData, optionsData) != null;
     }
 
     /**
-     * Adds an already-instantiated DimensionOptions JSON object with optional InfinityOptions JSON object.
-     * Decodes and validates everything in memory before writing minimal datapack files for restart recovery.
+     * Validates a custom dimension JSON payload, allocates an unused infinity:pregen_<random> ID,
+     * registers the dimension, and converts the vanilla nether portal at pos into an open Infinity portal
+     * colored from the in-memory options NBT. Returns the allocated dimension ID, or null on failure.
      */
-    static boolean tryAddInfinityDimensionFromJson(MinecraftServer server, Identifier id, JsonObject dimensionData, @Nullable JsonObject optionsData) {
-        if (server == null || id == null || dimensionData == null) return false;
-        if (((MinecraftServerAccess) server).infinity$needsInvocation()) return false;
-        if (!RandomProvider.rule("runtimeGenerationEnabled")) return false;
-        if (!InfinityMod.MOD_ID.equals(id.getNamespace())) return false;
+    static @Nullable Identifier tryCreateCustomPortal(ServerWorld world, BlockPos pos, String dimensionJson, @Nullable String optionsJson) {
+        if (world == null || pos == null) return null;
+        if (!world.getBlockState(pos).isOf(Blocks.NETHER_PORTAL)) return null;
+
+        MinecraftServer server = world.getServer();
+        if (server == null) return null;
+
+        PlayerEntity nearestPlayer = world.getClosestPlayer(pos.getX(), pos.getY(), pos.getZ(), 5, false);
+        if (((MinecraftServerAccess) server).infinity$needsInvocation()) {
+            onInvocationNeedDetected(nearestPlayer);
+            return null;
+        }
+        if (!RandomProvider.rule("runtimeGenerationEnabled")) return null;
+
+        JsonObject dimensionData = parseJsonObject(dimensionJson, "dimension", null);
+        if (dimensionData == null) return null;
+
+        JsonObject optionsData = null;
+        if (optionsJson != null && !optionsJson.isBlank()) {
+            optionsData = parseJsonObject(optionsJson, "options", null);
+            if (optionsData == null) return null;
+        }
+
+        Identifier id = allocatePregenDimensionId(server, world);
+        if (id == null) return null;
+
+        NbtCompound optionsNbt = addCustomDimensionInternal(server, id, dimensionData, optionsData);
+        if (optionsNbt == null) return null;
+
+        PortalColorApplier applier = PortalColorApplier.of(id, optionsNbt);
+        if (world.getBlockState(pos).isOf(Blocks.NETHER_PORTAL)) {
+            modifyPortalRecursive(world, pos, forInitialSetupping(world, pos, id, true, applier));
+        }
+        runAfterEffects(world, pos, true, true);
+        if (nearestPlayer instanceof ServerPlayerEntity sp) {
+            sp.increaseStat(ModStats.DIMS_OPENED_STAT, 1);
+            ModCriteria.DIMS_OPENED.trigger(sp);
+            sp.increaseStat(ModStats.PORTALS_OPENED_STAT, 1);
+        }
+        return id;
+    }
+
+    private static @Nullable NbtCompound addCustomDimensionInternal(MinecraftServer server, Identifier id, JsonObject dimensionData, @Nullable JsonObject optionsData) {
+        if (server == null || id == null || dimensionData == null) return null;
+        if (((MinecraftServerAccess) server).infinity$needsInvocation()) return null;
+        if (!RandomProvider.rule("runtimeGenerationEnabled")) return null;
+        if (!InfinityMod.MOD_ID.equals(id.getNamespace())) return null;
 
         String dimPath = id.getPath();
         if (dimPath.isEmpty() || InfinityMod.MOD_ID.equals(dimPath)
                 || dimPath.contains("/") || dimPath.contains("\\") || dimPath.contains("..")) {
             InfinityMod.LOGGER.warn("Rejected invalid custom dimension id: {}", id);
-            return false;
+            return null;
         }
 
         RegistryKey<World> key = RegistryKey.of(RegistryKeys.WORLD, id);
-        if (((MinecraftServerAccess) server).infinity$hasToAdd(key) || server.getWorld(key) != null) return false;
+        if (isWorldRegistered(server, key)) return null;
 
         Path datapacksDir = server.getSavePath(WorldSavePath.DATAPACKS);
         Path root = datapacksDir.resolve(dimPath);
         if (Files.exists(root)) {
             InfinityMod.LOGGER.warn("Refused to overwrite existing datapack directory for dimension {}: {}", id, root);
-            return false;
+            return null;
         }
 
         JsonElement typeElement = dimensionData.get("type");
         if (typeElement == null || !typeElement.isJsonPrimitive() || !typeElement.getAsJsonPrimitive().isString()) {
             InfinityMod.LOGGER.warn("Custom dimension {} must reference a registered dimension_type ID string", id);
-            return false;
+            return null;
         }
 
         RegistryOps<JsonElement> registryOps = RegistryOps.of(JsonOps.INSTANCE, server.getRegistryManager());
@@ -288,25 +331,27 @@ public interface PortalCreator {
         if (decoded.result().isEmpty()) {
             String error = decoded.error().map(DataResult.PartialResult::message).orElse("unknown decode error");
             InfinityMod.LOGGER.warn("Failed to decode DimensionOptions for {}: {}", id, error);
-            return false;
+            return null;
         }
 
         DimensionOptions dimensionOptions = decoded.result().get();
         if (dimensionOptions.dimensionTypeEntry().getKey().isEmpty()) {
             InfinityMod.LOGGER.warn("Custom dimension {} must use a registered DimensionType", id);
-            return false;
+            return null;
         }
         for (RegistryEntry<Biome> biome : dimensionOptions.chunkGenerator().getBiomeSource().getBiomes()) {
             if (biome.getKey().isEmpty()) {
                 InfinityMod.LOGGER.warn("Custom dimension {} contains an unregistered inline Biome", id);
-                return false;
+                return null;
             }
         }
 
         String optionsText = null;
+        NbtCompound optionsNbt = new NbtCompound();
         if (optionsData != null && optionsData.size() > 0) {
-            optionsText = validateOptionsJson(optionsData, id);
-            if (optionsText == null) return false;
+            optionsText = optionsData.toString();
+            optionsNbt = validateOptionsJson(optionsData, optionsText, id);
+            if (optionsNbt == null) return null;
         }
 
         Path stagingDir = null;
@@ -327,15 +372,45 @@ public interface PortalCreator {
             if (stagingDir != null) {
                 deleteDirectoryQuietly(stagingDir);
             }
-            return false;
+            return null;
         }
 
-        return registerCustomDimension(
+        if (!registerCustomDimension(
                 id,
                 root,
                 () -> ((MinecraftServerAccess) server).infinity$addWorld(key, dimensionOptions),
                 () -> isWorldRegistered(server, key)
+        )) {
+            return null;
+        }
+        return optionsNbt;
+    }
+
+    private static @Nullable Identifier allocatePregenDimensionId(MinecraftServer server, ServerWorld world) {
+        Path datapacksDir = server.getSavePath(WorldSavePath.DATAPACKS);
+        return allocatePregenDimensionId(
+                () -> {
+                    long rawSeed = InfinityMethods.getRandomSeed(world.random);
+                    return InfinityMethods.longArithmeticEnabled()
+                            ? (rawSeed & Long.MAX_VALUE)
+                            : (rawSeed & Integer.MAX_VALUE);
+                },
+                candidate -> !isWorldRegistered(server, RegistryKey.of(RegistryKeys.WORLD, candidate))
+                        && !Files.exists(datapacksDir.resolve(candidate.getPath())),
+                64
         );
+    }
+
+    private static @Nullable Identifier allocatePregenDimensionId(LongSupplier seedSupplier, Predicate<Identifier> isAvailable, int maxAttempts) {
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            long seed = seedSupplier.getAsLong() & Long.MAX_VALUE;
+            Identifier candidate = InfinityMethods.getId("pregen_" + seed);
+            if (isAvailable.test(candidate)) {
+                return candidate;
+            }
+        }
+        InfinityMod.LOGGER.warn("Failed to allocate unique pregen dimension id after {} attempts", maxAttempts);
+        return null;
     }
 
     private static boolean isWorldRegistered(MinecraftServer server, RegistryKey<World> key) {
@@ -399,12 +474,11 @@ public interface PortalCreator {
         }
     }
 
-    private static @Nullable String validateOptionsJson(JsonObject optionsData, Identifier id) {
+    private static @Nullable NbtCompound validateOptionsJson(JsonObject optionsData, String optionsText, Identifier id) {
         if (containsJsonNull(optionsData)) {
             InfinityMod.LOGGER.warn("Custom dimension {} options JSON must not contain null values", id);
             return null;
         }
-        String optionsText = optionsData.toString();
         try {
             NbtCompound optionsNbt = StringNbtReader.parse(optionsText);
             if (optionsNbt.contains("solar_texture", NbtElement.STRING_TYPE)
@@ -432,7 +506,7 @@ public interface PortalCreator {
                 }
             }
             new InfinityOptions(optionsNbt);
-            return optionsText;
+            return optionsNbt;
         } catch (CommandSyntaxException | RuntimeException e) {
             InfinityMod.LOGGER.warn("Invalid options JSON for dimension {}: {}", id, e.getMessage());
             return null;

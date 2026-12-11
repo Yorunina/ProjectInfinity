@@ -1,6 +1,7 @@
 package net.lerariemann.infinity.util.teleport;
 
 import net.lerariemann.infinity.InfinityMod;
+import net.lerariemann.infinity.access.MinecraftServerAccess;
 import net.lerariemann.infinity.block.entity.InfinityPortalBlockEntity;
 import net.lerariemann.infinity.registry.var.ModPoi;
 import net.lerariemann.infinity.util.InfinityMethods;
@@ -66,12 +67,25 @@ public class InfinityPortal {
         }
     }
 
+    private static boolean isWorldPendingAdd(@Nullable MinecraftServer server, @Nullable InfinityPortalBlockEntity ipbe) {
+        return server != null
+                && ipbe != null
+                && ipbe.getDimension() != null
+                && ((MinecraftServerAccess) server).infinity$hasToAdd(RegistryKey.of(RegistryKeys.WORLD, ipbe.getDimension()));
+    }
+
     /** A portal should be marked as "open" if and only if it has a non-null destination dimension. These functions are here to ensure it */
     public static void tryUpdateOpenStatus(InfinityPortalBlockEntity ipbe, ServerWorld worldFrom, BlockPos posFrom, MinecraftServer server) {
         ServerWorld worldTo = server.getWorld(RegistryKey.of(RegistryKeys.WORLD, ipbe.getDimension()));
+        if (worldTo == null && isWorldPendingAdd(server, ipbe)) {
+            return;
+        }
         tryUpdateOpenStatus(ipbe, worldFrom, posFrom, worldTo);
     }
     public static void tryUpdateOpenStatus(InfinityPortalBlockEntity ipbe, ServerWorld worldFrom, BlockPos posFrom, ServerWorld worldTo) {
+        if (worldTo == null && isWorldPendingAdd(worldFrom != null ? worldFrom.getServer() : null, ipbe)) {
+            return;
+        }
         if (!ipbe.isOpen() ^ worldTo == null) {
             PortalCreator.modifyPortalRecursive(worldFrom, posFrom, e -> e.setOpen(!ipbe.isOpen()));
         }
@@ -128,7 +142,9 @@ public class InfinityPortal {
                 player.sendMessage(Text.translatable("error.infinity.portal.cannot_create"));
             else InfinityMethods.sendUnexpectedError(player, "portal");
         }
-        else player.sendMessage(Text.translatable("error.infinity.portal.null"));
+        else if (!isWorldPendingAdd(worldFrom != null ? worldFrom.getServer() : null, ipbe)) {
+            player.sendMessage(Text.translatable("error.infinity.portal.null"));
+        }
     }
 
     /**

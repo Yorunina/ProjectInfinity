@@ -12,3 +12,11 @@ accessible field net/minecraft/entity/SpawnRestriction RESTRICTIONS Ljava/util/M
 accessible method net/minecraft/entity/Entity positionInPortal (Lnet/minecraft/util/math/Direction$Axis;Lnet/minecraft/world/BlockLocating$Rectangle;)Lnet/minecraft/util/math/Vec3d;
 accessible class net/minecraft/entity/passive/FishEntity$FishMoveControl
 accessible field net/minecraft/loot/context/LootContextTypes MAP Lcom/google/common/collect/BiMap;
+
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacement getLocateOffset ()Lnet/minecraft/util/math/Vec3i;
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacement getFrequencyReductionMethod ()Lnet/minecraft/world/gen/chunk/placement/StructurePlacement$FrequencyReductionMethod;
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacement getFrequency ()F
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacement getSalt ()I
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacement getExclusionZone ()Ljava/util/Optional;
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacementCalculator <init> (Lnet/minecraft/world/gen/noise/NoiseConfig;Lnet/minecraft/world/biome/source/BiomeSource;JJLjava/util/List;)V
+accessible method net/minecraft/world/gen/chunk/placement/StructurePlacementCalculator hasValidBiome (Lnet/minecraft/structure/StructureSet;Lnet/minecraft/world/biome/source/BiomeSource;)Z

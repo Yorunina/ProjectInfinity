@@ -85,3 +85,24 @@ dependencies {
 loom {
     accessWidenerPath = file("src/main/resources/infinity.accesswidener")
 }
+
+def yarnTestAgent = tasks.register('yarnTestAgent', Jar) {
+    dependsOn testClasses
+    archiveClassifier = 'test-agent'
+    destinationDirectory = layout.buildDirectory.dir('tmp/seed-worldgen-test')
+    from(sourceSets.test.output) { include '**/SeedWorldgenTestLauncher*.class' }
+    manifest.attributes('Premain-Class': 'net.lerariemann.infinity.options.SeedWorldgenTestLauncher')
+}
+
+tasks.register('seedWorldgenTest', JavaExec) {
+    dependsOn testClasses
+    dependsOn yarnTestAgent
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.lerariemann.infinity.options.SeedWorldgenTest'
+    doFirst {
+        workingDir yarnTestAgent.get().destinationDirectory.get().asFile
+        jvmArgs "-javaagent:${yarnTestAgent.get().archiveFile.get().asFile}"
+    }
+}
+
+tasks.named('check') { dependsOn tasks.named('seedWorldgenTest') }

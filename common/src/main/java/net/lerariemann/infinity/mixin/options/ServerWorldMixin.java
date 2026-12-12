@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import net.lerariemann.infinity.access.InfinityOptionsAccess;
 import net.lerariemann.infinity.access.Timebombable;
 import net.lerariemann.infinity.options.InfinityOptions;
+import net.lerariemann.infinity.options.SeedWorldgen;
 import net.lerariemann.infinity.util.InfinityMethods;
 import net.minecraft.block.BlockState;
 import net.minecraft.fluid.FluidState;
@@ -25,14 +26,17 @@ import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
 import net.minecraft.world.dimension.DimensionOptions;
 import net.minecraft.world.dimension.DimensionType;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.level.ServerWorldProperties;
 import net.minecraft.world.level.storage.LevelStorage;
 import net.minecraft.world.spawner.Spawner;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -45,9 +49,29 @@ public abstract class ServerWorldMixin extends World implements StructureWorldAc
     public InfinityOptions infinity$options;
     @Unique
     public int infinity$timebombProgress;
+    @Unique
+    private @Nullable SeedWorldgen infinity$seedWorldgen;
 
     protected ServerWorldMixin(MutableWorldProperties properties, RegistryKey<World> registryRef, DynamicRegistryManager registryManager, RegistryEntry<DimensionType> dimensionEntry, Supplier<Profiler> profiler, boolean isClient, boolean debugWorld, long biomeAccess, int maxChainedNeighborUpdates) {
         super(properties, registryRef, registryManager, dimensionEntry, profiler, isClient, debugWorld, biomeAccess, maxChainedNeighborUpdates);
+    }
+
+    // Past super(), but before ServerChunkManager calls getSeed() for noise and structure state.
+    @ModifyExpressionValue(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/dimension/DimensionOptions;chunkGenerator()Lnet/minecraft/world/gen/chunk/ChunkGenerator;"))
+    private ChunkGenerator infinity$captureSeedWorldgen(ChunkGenerator generator) {
+        infinity$seedWorldgen = SeedWorldgen.get(generator);
+        return generator;
+    }
+
+    @Inject(method = "getSeed", at = @At("HEAD"), cancellable = true)
+    private void infinity$getGenerationSeed(CallbackInfoReturnable<Long> cir) {
+        if (infinity$seedWorldgen != null) cir.setReturnValue(infinity$seedWorldgen.seed());
+    }
+
+    // StructureLocator takes the saved global seed directly, bypassing ServerWorld.getSeed().
+    @ModifyExpressionValue(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/gen/GeneratorOptions;getSeed()J"))
+    private long infinity$getStructureLocatorSeed(long original) {
+        return infinity$seedWorldgen == null ? original : infinity$seedWorldgen.seed();
     }
 
     @Inject(method = "<init>", at = @At("TAIL"))

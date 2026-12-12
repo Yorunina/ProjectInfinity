@@ -1,0 +1,195 @@
+package net.lerariemann.infinity.options;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
+import net.lerariemann.infinity.access.SeedWorldgenAccess;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.FallingBlock;
+import net.minecraft.block.TntBlock;
+import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.RegistryOps;
+import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.structure.StructureSet;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.EmptyBlockView;
+import net.minecraft.world.dimension.DimensionOptions;
+import net.minecraft.world.biome.source.BiomeSource;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.chunk.NoiseChunkGenerator;
+import net.minecraft.world.gen.chunk.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.gen.chunk.placement.StructurePlacement;
+import net.minecraft.world.gen.chunk.placement.StructurePlacementCalculator;
+import net.minecraft.world.gen.chunk.placement.StructurePlacementType;
+import net.minecraft.world.gen.noise.NoiseConfig;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+
+/** Immutable generation rules owned by one opted-in dimension's chunk generator. */
+public final class SeedWorldgen {
+    public static final String FILE_NAME = "seed_worldgen.json";
+    private final SeedWorldgenSpec spec;
+    private final @Nullable BlockState ore;
+
+    private SeedWorldgen(SeedWorldgenSpec spec, @Nullable BlockState ore) {
+        this.spec = spec;
+        this.ore = ore;
+    }
+
+    public static @Nullable SeedWorldgen get(ChunkGenerator generator) {
+        return ((SeedWorldgenAccess) generator).infinity$getSeedWorldgen();
+    }
+
+    public long seed() { return spec.seed(); }
+    public boolean naturalOres() { return spec.naturalOres(); }
+    public boolean dungeons() { return spec.dungeons(); }
+    public @Nullable BlockState ore() { return ore; }
+    public int attempts() { return spec.attempts(); }
+    public int size() { return spec.size(); }
+
+    /** Validates the KubeJS payload before any file is written; only Java chooses the seed. */
+    public static JsonObject prepare(JsonElement input, ChunkGenerator generator, DynamicRegistryManager registries) {
+        var spec = SeedWorldgenSpec.create(input, ThreadLocalRandom.current().nextLong());
+        requireNoise(generator, spec);
+        return resolve(spec, registries).spec.toJson();
+    }
+
+    /** The separate file is the opt-in marker; old options.json/SNBT never activates this feature. */
+    static @Nullable SeedWorldgen load(Path file, ChunkGenerator generator, DynamicRegistryManager registries) {
+        try (var reader = Files.newBufferedReader(file)) {
+            var spec = SeedWorldgenSpec.read(JsonParser.parseReader(reader));
+            requireNoise(generator, spec);
+            return resolve(spec, registries);
+        } catch (NoSuchFileException e) {
+            return null;
+        } catch (IOException | JsonParseException | IllegalArgumentException e) {
+            throw new IllegalStateException("Cannot load seed worldgen rules: " + file, e);
+        }
+    }
+
+    public static DimensionOptions bind(Path file, String name, DimensionOptions options, DynamicRegistryManager registries) {
+        // Lithostitched can replace inline settings with a registry reference, ignoring surface rules.
+        if (options.chunkGenerator() instanceof NoiseChunkGenerator noise && noise.getSettings().getKey().isPresent() && Files.isRegularFile(file)) {
+            Path dimension = file.resolveSibling("dimension").resolve(name + ".json");
+            try (var reader = Files.newBufferedReader(dimension)) {
+                var ops = RegistryOps.of(JsonOps.INSTANCE, registries);
+                options = DimensionOptions.CODEC.parse(ops, JsonParser.parseReader(reader)).result()
+                        .orElseThrow(() -> new IllegalStateException("Invalid saved dimension: " + dimension));
+            } catch (IOException e) {
+                throw new IllegalStateException("Cannot restore seed terrain: " + dimension, e);
+            }
+        }
+        var generator = options.chunkGenerator();
+        var rules = load(file, generator, registries);
+        if (rules != null) ((SeedWorldgenAccess) generator).infinity$bindSeedWorldgen(rules);
+        return options;
+    }
+
+    private static void requireNoise(ChunkGenerator generator, SeedWorldgenSpec spec) {
+        if (generator.getClass() != NoiseChunkGenerator.class) {
+            throw new IllegalArgumentException("seed_worldgen requires a minecraft:noise generator");
+        }
+        var settings = ((NoiseChunkGenerator) generator).getSettings();
+        if (settings.getKey().isPresent()) {
+            throw new IllegalArgumentException("seed_worldgen requires inline generator.settings");
+        }
+        if (!spec.naturalOres() && settings.value().oreVeins()) {
+            throw new IllegalArgumentException("seed_worldgen.natural_ores=false requires generator.settings.ore_veins_enabled=false");
+        }
+    }
+
+    static SeedWorldgen resolve(SeedWorldgenSpec spec, DynamicRegistryManager registries) {
+        if (!spec.structures().isEmpty()) {
+            var structures = registries.get(RegistryKeys.STRUCTURE);
+            for (Identifier id : spec.structures()) {
+                if (!structures.containsId(id)) {
+                    throw new IllegalArgumentException("seed_worldgen.structures: unknown structure " + id);
+                }
+            }
+            var missing = new HashSet<>(spec.structures());
+            registries.get(RegistryKeys.STRUCTURE_SET).stream().forEach(set ->
+                    set.structures().forEach(entry -> entry.structure().getKey().ifPresent(key -> missing.remove(key.getValue()))));
+            if (!missing.isEmpty()) {
+                throw new IllegalArgumentException("seed_worldgen.structures: no structure set for " + missing);
+            }
+        }
+        return new SeedWorldgen(spec, spec.ore() == null ? null : resolveOre(spec.ore()));
+    }
+
+    private static BlockState resolveOre(Identifier id) {
+        var block = Registries.BLOCK.getOrEmpty(id)
+                .orElseThrow(() -> new IllegalArgumentException("seed_worldgen.ore: unknown block " + id));
+        BlockState state = block.getDefaultState();
+        if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || block instanceof FallingBlock || block instanceof TntBlock
+                || !state.isFullCube(EmptyBlockView.INSTANCE, BlockPos.ORIGIN)
+                || state.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN) < 0) {
+            throw new IllegalArgumentException("seed_worldgen.ore: not a safe ore block: " + id);
+        }
+        return state;
+    }
+
+    /** Map registry entries to private copies, keeping registry iteration order and entry weights. */
+    Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selectStructureSets(RegistryWrapper<StructureSet> sets) {
+        Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selected = new LinkedHashMap<>();
+        if (spec.structures().isEmpty()) return selected;
+        sets.streamEntries().forEachOrdered(entry -> {
+            StructureSet set = entry.value();
+            var structures = set.structures().stream().filter(choice -> choice.structure().getKey()
+                    .map(key -> spec.structures().contains(key.getValue())).orElse(false)).toList();
+            if (!structures.isEmpty()) {
+                var placement = adjustPlacement(set.placement(), spec.density());
+                selected.put(entry, (structures.size() == set.structures().size() && placement == set.placement())
+                        ? entry : RegistryEntry.of(new StructureSet(structures, placement)));
+            }
+        });
+        return selected;
+    }
+
+    private static StructurePlacement adjustPlacement(StructurePlacement placement, int density) {
+        if (density == 1 || !(placement instanceof RandomSpreadStructurePlacement random)
+                || placement.getType() != StructurePlacementType.RANDOM_SPREAD) return placement;
+        // Virtual getters include pack configuration (e.g. Create Structures Arise's dynamic random spread).
+        int spacing = Math.max(1, random.getSpacing() / density);
+        int separation = Math.min(spacing - 1, random.getSeparation() / density);
+        return new RandomSpreadStructurePlacement(random.getLocateOffset(), random.getFrequencyReductionMethod(),
+                random.getFrequency(), random.getSalt(), random.getExclusionZone(), spacing, separation, random.getSpreadType());
+    }
+
+    public StructurePlacementCalculator createCalculator(RegistryWrapper<StructureSet> sets, NoiseConfig noise, BiomeSource biomes) {
+        return new SeedPlacementCalculator(noise, biomes, seed(), selectStructureSets(sets));
+    }
+
+    private static final class SeedPlacementCalculator extends StructurePlacementCalculator {
+        private final Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selected;
+
+        private SeedPlacementCalculator(NoiseConfig noise, BiomeSource biomes, long seed,
+                                        Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selected) {
+            // The vanilla Stream factory uses zero for rings (flat worlds); noise worlds use their seed for both.
+            super(noise, biomes, seed, seed, selected.values().stream()
+                    .filter(entry -> StructurePlacementCalculator.hasValidBiome(entry.value(), biomes)).toList());
+            this.selected = Map.copyOf(selected);
+        }
+
+        @Override
+        public boolean canGenerate(RegistryEntry<StructureSet> entry, int chunkX, int chunkZ, int radius) {
+            // Exclusion zones refer to a registry entry. Use its local density-adjusted copy when selected;
+            // otherwise keep the original exclusion check, without making the excluded set generate.
+            return super.canGenerate(selected.getOrDefault(entry, entry), chunkX, chunkZ, radius);
+        }
+    }
+}

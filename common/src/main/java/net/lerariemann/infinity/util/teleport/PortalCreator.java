@@ -17,6 +17,7 @@ import net.lerariemann.infinity.compat.kubejs.Events;
 import net.lerariemann.infinity.dimensions.RandomDimension;
 import net.lerariemann.infinity.options.InfinityOptions;
 import net.lerariemann.infinity.options.PortalColorApplier;
+import net.lerariemann.infinity.options.SeedWorldgen;
 import net.lerariemann.infinity.registry.core.ModBlocks;
 import net.lerariemann.infinity.registry.var.ModCriteria;
 import net.lerariemann.infinity.registry.var.ModPayloads;
@@ -60,6 +61,7 @@ import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.dimension.DimensionOptions;
+import net.minecraft.world.gen.chunk.ChunkGeneratorSettings;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -81,6 +83,14 @@ import java.util.stream.Stream;
 import static net.lerariemann.infinity.util.InfinityMethods.isCreateLoaded;
 
 public interface PortalCreator {
+    static String seedNoiseSettings(MinecraftServer server, boolean islands) {
+        var registries = server.getRegistryManager();
+        var key = islands ? ChunkGeneratorSettings.FLOATING_ISLANDS : ChunkGeneratorSettings.OVERWORLD;
+        var settings = registries.get(RegistryKeys.CHUNK_GENERATOR_SETTINGS).getOrThrow(key);
+        return ChunkGeneratorSettings.CODEC.encodeStart(RegistryOps.of(JsonOps.INSTANCE, registries), settings)
+                .getOrThrow(false, InfinityMod.LOGGER::error).toString();
+    }
+
 
     static boolean tryCreatePortalById(String dimString, ServerWorld world, BlockPos pos) {
         MinecraftServer server = world.getServer();
@@ -346,6 +356,17 @@ public interface PortalCreator {
             }
         }
 
+        JsonObject seedWorldgenData = null;
+        if (optionsData != null && optionsData.has("seed_worldgen")) {
+            try {
+                seedWorldgenData = SeedWorldgen.prepare(optionsData.remove("seed_worldgen"),
+                        dimensionOptions.chunkGenerator(), server.getRegistryManager());
+            } catch (IllegalArgumentException e) {
+                InfinityMod.LOGGER.warn("Invalid seed worldgen rules for dimension {}: {}", id, e.getMessage());
+                return null;
+            }
+        }
+
         String optionsText = null;
         NbtCompound optionsNbt = new NbtCompound();
         if (optionsData != null && optionsData.size() > 0) {
@@ -357,11 +378,16 @@ public interface PortalCreator {
         Path stagingDir = null;
         try {
             Files.createDirectories(datapacksDir);
-            stagingDir = Files.createTempDirectory(datapacksDir, ".infinity-tmp-");
+            // Seeded packs must not be discovered during staging, even after an interrupted creation.
+            Path stagingParent = seedWorldgenData == null ? datapacksDir : datapacksDir.getParent();
+            stagingDir = Files.createTempDirectory(stagingParent, ".infinity-tmp-");
             Path dataDir = stagingDir.resolve("data").resolve(InfinityMod.MOD_ID);
             CommonIO.write(dimensionData.toString(), dataDir.resolve("dimension"), dimPath + ".json");
             if (optionsText != null) {
                 CommonIO.write(optionsText, dataDir, "options.json");
+            }
+            if (seedWorldgenData != null) {
+                CommonIO.write(seedWorldgenData.toString(), dataDir, SeedWorldgen.FILE_NAME);
             }
             CommonIO.write(buildPackMcmetaJson(id), stagingDir, "pack.mcmeta");
 

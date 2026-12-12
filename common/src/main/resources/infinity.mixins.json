@@ -31,6 +31,9 @@
     "mobs.TropicalFishEntityMixin",
     "options.DimensionTypeMixin",
     "options.PlayerManagerMixin",
+    "options.SeedChunkGeneratorMixin",
+    "options.SeedFeatureMixin",
+    "options.SeedFeatureMixin$FeatureFilter",
     "options.ServerWorldMixin",
     "qol.FireBlockMixin",
     "qol.LavaFluidMixin"

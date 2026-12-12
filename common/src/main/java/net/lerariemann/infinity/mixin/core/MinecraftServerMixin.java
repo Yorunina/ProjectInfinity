@@ -3,6 +3,7 @@ package net.lerariemann.infinity.mixin.core;
 import com.google.common.collect.ImmutableList;
 import dev.architectury.platform.Platform;
 import net.lerariemann.infinity.InfinityMod;
+import net.lerariemann.infinity.options.SeedWorldgen;
 import net.lerariemann.infinity.util.PlatformMethods;
 import net.lerariemann.infinity.access.MinecraftServerAccess;
 import net.minecraft.registry.DynamicRegistryManager;
@@ -13,6 +14,7 @@ import net.minecraft.server.WorldGenerationProgressListener;
 import net.minecraft.server.WorldGenerationProgressListenerFactory;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.random.RandomSequencesState;
+import net.minecraft.util.WorldSavePath;
 import net.minecraft.world.SaveProperties;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.source.BiomeAccess;
@@ -102,9 +104,13 @@ public abstract class MinecraftServerMixin implements MinecraftServerAccess {
     @Override
     public void infinity$addWorld(RegistryKey<World> key, DimensionOptions options) {
         ServerWorldProperties serverWorldProperties = saveProperties.getMainWorldProperties();
-        ServerWorld world = new ServerWorld(((MinecraftServer) (Object) this), workerExecutor, session, serverWorldProperties,
+        MinecraftServer server = (MinecraftServer) (Object) this;
+        options = infinity$initializeSeedWorldgen(server, key, options);
+        var rules = SeedWorldgen.get(options.chunkGenerator());
+        long biomeSeed = BiomeAccess.hashSeed(rules == null ? saveProperties.getGeneratorOptions().getSeed() : rules.seed());
+        ServerWorld world = new ServerWorld(server, workerExecutor, session, serverWorldProperties,
                 key, options, worldGenerationProgressListenerFactory.create(11), saveProperties.isDebugWorld(),
-                BiomeAccess.hashSeed(saveProperties.getGeneratorOptions().getSeed()), ImmutableList.of(), false, getWorld(World.OVERWORLD).getRandomSequences());
+                biomeSeed, ImmutableList.of(), false, getWorld(World.OVERWORLD).getRandomSequences());
         getWorld(World.OVERWORLD).getWorldBorder().addListener(new WorldBorderListener.WorldBorderSyncer(world.getWorldBorder()));
         infinity$worldsToAdd.put(key, world);
         ((MinecraftServer) (Object) this).send(createTask(() -> {
@@ -124,6 +130,23 @@ public abstract class MinecraftServerMixin implements MinecraftServerAccess {
     @Redirect(method="createWorlds", at=@At(value="NEW", target="(Lnet/minecraft/server/MinecraftServer;Ljava/util/concurrent/Executor;Lnet/minecraft/world/level/storage/LevelStorage$Session;Lnet/minecraft/world/level/ServerWorldProperties;Lnet/minecraft/registry/RegistryKey;Lnet/minecraft/world/dimension/DimensionOptions;Lnet/minecraft/server/WorldGenerationProgressListener;ZJLjava/util/List;ZLnet/minecraft/util/math/random/RandomSequencesState;)Lnet/minecraft/server/world/ServerWorld;"))
     public ServerWorld create(MinecraftServer server, Executor workerExecutor, LevelStorage.Session session, ServerWorldProperties properties, RegistryKey<World> worldKey, DimensionOptions dimensionOptions, WorldGenerationProgressListener worldGenerationProgressListener, boolean debugWorld, long seed, List<Spawner> spawners, boolean shouldTickTime, RandomSequencesState randomSequencesState) {
         ServerWorldProperties prop = (worldKey.getValue().toString().contains("infinity")) ? saveProperties.getMainWorldProperties() : properties;
-        return new ServerWorld(server, workerExecutor, session, prop, worldKey, dimensionOptions, worldGenerationProgressListener, debugWorld, seed, spawners, shouldTickTime, randomSequencesState);
+        dimensionOptions = infinity$initializeSeedWorldgen(server, worldKey, dimensionOptions);
+        var rules = SeedWorldgen.get(dimensionOptions.chunkGenerator());
+        long biomeSeed = rules == null ? seed : BiomeAccess.hashSeed(rules.seed());
+        return new ServerWorld(server, workerExecutor, session, prop, worldKey, dimensionOptions, worldGenerationProgressListener, debugWorld, biomeSeed, spawners, shouldTickTime, randomSequencesState);
+    }
+
+    @Unique
+    private static DimensionOptions infinity$initializeSeedWorldgen(MinecraftServer server, RegistryKey<World> key,
+                                                        DimensionOptions options) {
+        var id = key.getValue();
+        if (!InfinityMod.MOD_ID.equals(id.getNamespace())) return options;
+        String path = id.getPath();
+        // Only direct custom-dimension pack directories can contain the marker.
+        if (path.isEmpty() || path.equals(".") || path.contains("/") || path.contains("..")
+                || InfinityMod.MOD_ID.equals(path)) return options;
+        Path file = server.getSavePath(WorldSavePath.DATAPACKS).resolve(path)
+                .resolve("data").resolve(InfinityMod.MOD_ID).resolve(SeedWorldgen.FILE_NAME);
+        return SeedWorldgen.bind(file, path, options, server.getRegistryManager());
     }
 }

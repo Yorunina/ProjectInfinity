@@ -103,12 +103,12 @@ public record SkyRenderer(InfinityOptions options, MinecraftClient client, Clien
         Matrix4f matrix4f = matrices.peek().getPositionMatrix();
         BufferBuilder bufferBuilder = tessellator.getBuffer();
         bufferBuilder.begin(VertexFormat.DrawMode.TRIANGLE_FAN, VertexFormats.POSITION_COLOR);
-        bufferBuilder.vertex(matrix4f, 0.0f, 100.0f, 0.0f).color(fs[0], fs[1], fs[2], fs[3]);
+        bufferBuilder.vertex(matrix4f, 0.0f, 100.0f, 0.0f).color(fs[0], fs[1], fs[2], fs[3]).next();
         for (int n = 0; n <= 16; ++n) {
             float o = (float)n * ((float)Math.PI * 2) / 16.0f;
             float p = MathHelper.sin(o);
             float q = MathHelper.cos(o);
-            bufferBuilder.vertex(matrix4f, p * 120.0f, q * 120.0f, -q * 40.0f * fs[3]).color(fs[0], fs[1], fs[2], 0.0f);
+            bufferBuilder.vertex(matrix4f, p * 120.0f, q * 120.0f, -q * 40.0f * fs[3]).color(fs[0], fs[1], fs[2], 0.0f).next();
         }
         BufferRenderer.drawWithGlobalProgram(bufferBuilder.end());
         matrices.pop();
@@ -174,13 +174,13 @@ public record SkyRenderer(InfinityOptions options, MinecraftClient client, Clien
     public void renderSun(Matrix4f matrix4f2, Identifier texture, float k, float y, Vector3f tint) {
         RenderSystem.setShader(GameRenderer::getPositionTexProgram);
         RenderSystem.setShaderTexture(0, texture);
-        RenderSystem.setShaderColor(tint.x, tint.y, tint.z, 1.0f);
+        RenderSystem.setShaderColor(tint.x, tint.y, tint.z, RenderSystem.getShaderColor()[3]);
         BufferBuilder bufferBuilder = tessellator.getBuffer();
         bufferBuilder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE);
-        bufferBuilder.vertex(matrix4f2, -k, y, -k).texture(0.0f, 0.0f);
-        bufferBuilder.vertex(matrix4f2, k, y, -k).texture(1.0f, 0.0f);
-        bufferBuilder.vertex(matrix4f2, k, y, k).texture(1.0f, 1.0f);
-        bufferBuilder.vertex(matrix4f2, -k, y, k).texture(0.0f, 1.0f);
+        bufferBuilder.vertex(matrix4f2, -k, y, -k).texture(0.0f, 0.0f).next();
+        bufferBuilder.vertex(matrix4f2, k, y, -k).texture(1.0f, 0.0f).next();
+        bufferBuilder.vertex(matrix4f2, k, y, k).texture(1.0f, 1.0f).next();
+        bufferBuilder.vertex(matrix4f2, -k, y, k).texture(0.0f, 1.0f).next();
         BufferRenderer.drawWithGlobalProgram(bufferBuilder.end());
     }
     public void renderMoon(Matrix4f matrix4f2, Identifier texture, float k, float y, Vector3f tint) {
@@ -203,13 +203,13 @@ public record SkyRenderer(InfinityOptions options, MinecraftClient client, Clien
     public void renderMoon(Matrix4f matrix4f2, Identifier texture, float k, float y, Vector3f tint, float t, float q, float p, float o) {
         RenderSystem.setShader(GameRenderer::getPositionTexProgram);
         RenderSystem.setShaderTexture(0, texture);
-        RenderSystem.setShaderColor(tint.x, tint.y, tint.z, 1.0f);
+        RenderSystem.setShaderColor(tint.x, tint.y, tint.z, RenderSystem.getShaderColor()[3]);
         BufferBuilder bufferBuilder = tessellator.getBuffer();
         bufferBuilder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE);
-        bufferBuilder.vertex(matrix4f2, -k, y, k).texture(p, q);
-        bufferBuilder.vertex(matrix4f2, k, y, k).texture(t, q);
-        bufferBuilder.vertex(matrix4f2, k, y, -k).texture(t, o);
-        bufferBuilder.vertex(matrix4f2, -k, y, -k).texture(p, o);
+        bufferBuilder.vertex(matrix4f2, -k, y, k).texture(p, q).next();
+        bufferBuilder.vertex(matrix4f2, k, y, k).texture(t, q).next();
+        bufferBuilder.vertex(matrix4f2, k, y, -k).texture(t, o).next();
+        bufferBuilder.vertex(matrix4f2, -k, y, -k).texture(p, o).next();
         BufferRenderer.drawWithGlobalProgram(bufferBuilder.end());
     }
 
@@ -282,10 +282,10 @@ public record SkyRenderer(InfinityOptions options, MinecraftClient client, Clien
             Matrix4f matrix4f = matrices.peek().getPositionMatrix();
             BufferBuilder bufferBuilder = tessellator.getBuffer();
             bufferBuilder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE_COLOR);
-            bufferBuilder.vertex(matrix4f, -100.0f, -100.0f, -100.0f).texture(0.0f, 0.0f).color(r, g, b, alpha);
-            bufferBuilder.vertex(matrix4f, -100.0f, -100.0f, 100.0f).texture(0.0f, copies).color(r, g, b, alpha);
-            bufferBuilder.vertex(matrix4f, 100.0f, -100.0f, 100.0f).texture(copies, copies).color(r, g, b, alpha);
-            bufferBuilder.vertex(matrix4f, 100.0f, -100.0f, -100.0f).texture(copies, 0.0f).color(r, g, b, alpha);
+            bufferBuilder.vertex(matrix4f, -100.0f, -100.0f, -100.0f).texture(0.0f, 0.0f).color(r, g, b, alpha).next();
+            bufferBuilder.vertex(matrix4f, -100.0f, -100.0f, 100.0f).texture(0.0f, copies).color(r, g, b, alpha).next();
+            bufferBuilder.vertex(matrix4f, 100.0f, -100.0f, 100.0f).texture(copies, copies).color(r, g, b, alpha).next();
+            bufferBuilder.vertex(matrix4f, 100.0f, -100.0f, -100.0f).texture(copies, 0.0f).color(r, g, b, alpha).next();
             BufferRenderer.drawWithGlobalProgram(bufferBuilder.end());
             matrices.pop();
         }

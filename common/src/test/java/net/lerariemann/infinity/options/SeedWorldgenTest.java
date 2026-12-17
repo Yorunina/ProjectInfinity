@@ -20,6 +20,8 @@ import net.minecraft.world.biome.source.FixedBiomeSource;
 import net.minecraft.world.gen.GenerationStep;
 import net.minecraft.world.gen.StructureTerrainAdaptation;
 import net.minecraft.world.gen.chunk.ChunkGeneratorSettings;
+import net.minecraft.world.gen.chunk.FlatChunkGenerator;
+import net.minecraft.world.gen.chunk.FlatChunkGeneratorConfig;
 import net.minecraft.world.gen.chunk.NoiseChunkGenerator;
 import net.minecraft.world.gen.chunk.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.gen.chunk.placement.StructurePlacement;
@@ -27,7 +29,11 @@ import net.minecraft.world.gen.chunk.placement.SpreadType;
 import net.minecraft.world.gen.noise.NoiseConfig;
 import net.minecraft.world.gen.structure.Structure;
 import net.minecraft.world.gen.structure.SwampHutStructure;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
 
+import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -44,6 +50,7 @@ public final class SeedWorldgenTest {
         rejectsInvalidInput();
         filtersMixedSetsAndRescalesPlacement();
         persistsOnlyExplicitlyEnabledWorlds();
+        coversFlatPlacementOverride();
         System.out.println("SeedWorldgen tests passed");
     }
 
@@ -70,7 +77,7 @@ public final class SeedWorldgenTest {
         }
     }
 
-    private static void filtersMixedSetsAndRescalesPlacement() {
+    private static void filtersMixedSetsAndRescalesPlacement() throws Exception {
         SharedConstants.createGameVersion();
         Bootstrap.initialize();
         var lookup = BuiltinRegistries.createWrapperLookup();
@@ -118,6 +125,8 @@ public final class SeedWorldgenTest {
         }
         var noise = NoiseConfig.create(ChunkGeneratorSettings.createMissingSettings(),
                 lookup.getWrapperOrThrow(RegistryKeys.NOISE_PARAMETERS), 5L);
+        var flatConfig = new FlatChunkGeneratorConfig(Optional.of(RegistryEntryList.of()), plains, List.of());
+        persistsFlatStructureSelection(flatConfig, registries, noise, keep, drop);
         var calculator = rules.createCalculator(wrapper, noise, new FixedBiomeSource(plains));
         expect(calculator.getStructureSeed() == 5L, "placement calculator must use the dimension seed");
         expect(calculator.getPlacements(keep).equals(List.of(calculator.getStructureSets().get(0).value().placement())),
@@ -143,6 +152,52 @@ public final class SeedWorldgenTest {
         expect(differs, "test must include coordinates where local and original placements disagree");
     }
 
+    private static void persistsFlatStructureSelection(FlatChunkGeneratorConfig flatConfig, DynamicRegistryManager registries,
+                                                        NoiseConfig noise, RegistryEntry<Structure> keep,
+                                                        RegistryEntry<Structure> drop) throws Exception {
+        var wrapper = registries.get(RegistryKeys.STRUCTURE_SET).getReadOnlyWrapper();
+        var flat = new FlatChunkGenerator(flatConfig);
+        expect(flat.createStructurePlacementCalculator(wrapper, noise, 5L).getStructureSets().isEmpty(),
+                "the vanilla empty flat overrides must suppress all structures without opt-in");
+        Path file = Files.createTempFile(Path.of("."), "flat-", ".json");
+        try {
+            var input = JsonParser.parseString("""
+                    {"natural_ores":false,"dungeons":false,"structures":["test:keep"],"density":3}
+                    """);
+            var saved = SeedWorldgen.prepare(input, flat, registries);
+            for (String key : List.of("natural_ores", "dungeons", "ore", "attempts", "size", "structures")) {
+                var invalid = input.getAsJsonObject().deepCopy();
+                switch (key) {
+                    case "natural_ores", "dungeons" -> invalid.addProperty(key, true);
+                    case "ore" -> invalid.addProperty(key, "minecraft:diamond_ore");
+                    case "structures" -> invalid.add(key, JsonParser.parseString("[]"));
+                    default -> invalid.addProperty(key, 8);
+                }
+                expectInvalid(() -> SeedWorldgen.prepare(invalid, flat, registries), key);
+                invalid.add("seed", saved.get("seed"));
+                Files.writeString(file, invalid.toString());
+                try {
+                    SeedWorldgen.load(file, flat, registries);
+                    throw new AssertionError("accepted invalid saved flat rule: " + key);
+                } catch (IllegalStateException expected) {
+                    expect(expected.getCause().getMessage().contains(key), "wrong saved rule rejected: " + key);
+                }
+            }
+            expect(!saved.has("attempts") && !saved.has("size"), "flat must not persist ore tuning");
+            Files.writeString(file, saved.toString());
+            var restarted = new FlatChunkGenerator(flatConfig);
+            var loaded = SeedWorldgen.load(file, restarted, registries);
+            var local = loaded.createCalculator(wrapper, noise, restarted.getBiomeSource());
+            expect(local.getStructureSeed() == Long.parseLong(saved.get("seed").getAsString()), "flat seed changed on reload");
+            expect(local.getStructureSets().size() == 1 && local.getPlacements(drop).isEmpty(), "flat leaked unselected IDs");
+            var spread = (RandomSpreadStructurePlacement) local.getPlacements(keep).get(0);
+            expect(spread.getSpacing() == 10 && spread.getSeparation() == 4, "flat density lost on reload");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        expect(SeedWorldgen.load(file, flat, registries) == null, "old flat dimensions must remain unbound");
+    }
+
     private static void persistsOnlyExplicitlyEnabledWorlds() throws Exception {
         var lookup = BuiltinRegistries.createWrapperLookup();
         var source = new FixedBiomeSource(lookup.getWrapperOrThrow(RegistryKeys.BIOME).getOrThrow(BiomeKeys.PLAINS));
@@ -154,6 +209,9 @@ public final class SeedWorldgenTest {
         var referenceGenerator = new NoiseChunkGenerator(source, settingsRef);
         String input = MINIMAL.replace("true", "false").replace("[]", "[],\"ore\":\"minecraft:diamond_ore\",\"attempts\":4,\"size\":15");
         expectInvalid(() -> SeedWorldgen.prepare(JsonParser.parseString(input), referenceGenerator, DynamicRegistryManager.EMPTY), "inline");
+        var overworld = lookup.getWrapperOrThrow(RegistryKeys.CHUNK_GENERATOR_SETTINGS).getOrThrow(ChunkGeneratorSettings.OVERWORLD);
+        var withVeins = new NoiseChunkGenerator(source, RegistryEntry.of(overworld.value()));
+        expectInvalid(() -> SeedWorldgen.prepare(JsonParser.parseString(input), withVeins, DynamicRegistryManager.EMPTY), "ore_veins_enabled");
         Path dir = Files.createTempDirectory(Path.of("."), "saved-");
         Path file = dir.resolve(SeedWorldgen.FILE_NAME);
         try {
@@ -177,6 +235,27 @@ public final class SeedWorldgenTest {
             Files.deleteIfExists(file);
             Files.deleteIfExists(dir);
         }
+    }
+
+    // The JVM launcher does not weave mixins. Check that the flat override has its own registered hook:
+    // it never calls ChunkGenerator's implementation, even when structure_overrides is empty.
+    private static void coversFlatPlacementOverride() throws Exception {
+        var loader = SeedWorldgenTest.class.getClassLoader();
+        try (var reader = new InputStreamReader(loader.getResourceAsStream("infinity.mixins.json"))) {
+            var config = JsonParser.parseReader(reader).getAsJsonObject();
+            for (var entry : config.getAsJsonArray("mixins")) {
+                String name = entry.getAsString();
+                if (!name.startsWith("options.Seed")) continue;
+                var mixin = new ClassNode();
+                new ClassReader(config.get("package").getAsString() + "." + name).accept(mixin, ClassReader.SKIP_CODE);
+                boolean flat = mixin.invisibleAnnotations.stream().anyMatch(a -> a.desc.endsWith("/Mixin;")
+                        && a.values.contains(List.of(Type.getType(FlatChunkGenerator.class))));
+                if (flat && mixin.methods.stream().anyMatch(m -> m.visibleAnnotations != null
+                        && m.visibleAnnotations.stream().anyMatch(a -> a.desc.endsWith("/Inject;")
+                        && a.values.contains(List.of("createStructurePlacementCalculator"))))) return;
+            }
+        }
+        throw new AssertionError("flat placement override bypasses seed_worldgen");
     }
 
     private static void expectInvalid(Runnable action, String messagePart) {

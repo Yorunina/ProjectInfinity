@@ -32,6 +32,7 @@
     "options.DimensionTypeMixin",
     "options.PlayerManagerMixin",
     "options.SeedChunkGeneratorMixin",
+    "options.SeedChunkGeneratorMixin$Flat",
     "options.SeedFeatureMixin",
     "options.SeedFeatureMixin$FeatureFilter",
     "options.ServerWorldMixin",

@@ -22,6 +22,7 @@ import net.minecraft.world.EmptyBlockView;
 import net.minecraft.world.dimension.DimensionOptions;
 import net.minecraft.world.biome.source.BiomeSource;
 import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.chunk.FlatChunkGenerator;
 import net.minecraft.world.gen.chunk.NoiseChunkGenerator;
 import net.minecraft.world.gen.chunk.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.gen.chunk.placement.StructurePlacement;
@@ -64,15 +65,21 @@ public final class SeedWorldgen {
     /** Validates the KubeJS payload before any file is written; only Java chooses the seed. */
     public static JsonObject prepare(JsonElement input, ChunkGenerator generator, DynamicRegistryManager registries) {
         var spec = SeedWorldgenSpec.create(input, ThreadLocalRandom.current().nextLong());
-        requireNoise(generator, spec);
-        return resolve(spec, registries).spec.toJson();
+        validateGenerator(generator, spec, input.getAsJsonObject());
+        var saved = resolve(spec, registries).spec.toJson();
+        if (generator.getClass() == FlatChunkGenerator.class) {
+            saved.remove("attempts");
+            saved.remove("size");
+        }
+        return saved;
     }
 
     /** The separate file is the opt-in marker; old options.json/SNBT never activates this feature. */
     static @Nullable SeedWorldgen load(Path file, ChunkGenerator generator, DynamicRegistryManager registries) {
         try (var reader = Files.newBufferedReader(file)) {
-            var spec = SeedWorldgenSpec.read(JsonParser.parseReader(reader));
-            requireNoise(generator, spec);
+            var data = JsonParser.parseReader(reader);
+            var spec = SeedWorldgenSpec.read(data);
+            validateGenerator(generator, spec, data.getAsJsonObject());
             return resolve(spec, registries);
         } catch (NoSuchFileException e) {
             return null;
@@ -99,9 +106,22 @@ public final class SeedWorldgen {
         return options;
     }
 
-    private static void requireNoise(ChunkGenerator generator, SeedWorldgenSpec spec) {
+    private static void validateGenerator(ChunkGenerator generator, SeedWorldgenSpec spec, JsonObject data) {
+        if (generator.getClass() == FlatChunkGenerator.class) {
+            if (spec.structures().isEmpty()) {
+                throw new IllegalArgumentException("seed_worldgen.structures must not be empty for minecraft:flat");
+            }
+            if (spec.naturalOres() || spec.dungeons()) {
+                throw new IllegalArgumentException("seed_worldgen requires natural_ores=false and dungeons=false for minecraft:flat");
+            }
+            // Reject even explicit default tuning values; flat worlds only opt in to structures.
+            if (data.has("ore") || data.has("attempts") || data.has("size")) {
+                throw new IllegalArgumentException("seed_worldgen ore, attempts and size require minecraft:noise");
+            }
+            return;
+        }
         if (generator.getClass() != NoiseChunkGenerator.class) {
-            throw new IllegalArgumentException("seed_worldgen requires a minecraft:noise generator");
+            throw new IllegalArgumentException("seed_worldgen requires a minecraft:noise or minecraft:flat generator");
         }
         var settings = ((NoiseChunkGenerator) generator).getSettings();
         if (settings.getKey().isPresent()) {

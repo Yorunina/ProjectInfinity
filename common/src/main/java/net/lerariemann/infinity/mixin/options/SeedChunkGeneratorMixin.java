@@ -6,6 +6,7 @@ import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.structure.StructureSet;
 import net.minecraft.world.biome.source.BiomeSource;
 import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.chunk.FlatChunkGenerator;
 import net.minecraft.world.gen.chunk.placement.StructurePlacementCalculator;
 import net.minecraft.world.gen.noise.NoiseConfig;
 import org.jetbrains.annotations.Nullable;
@@ -38,6 +39,18 @@ public abstract class SeedChunkGeneratorMixin implements SeedWorldgenAccess {
                                            CallbackInfoReturnable<StructurePlacementCalculator> cir) {
         if (infinity$seedWorldgen != null) {
             cir.setReturnValue(infinity$seedWorldgen.createCalculator(sets, noise, getBiomeSource()));
+        }
+    }
+
+    // Flat overrides the factory without calling super and normally uses only structure_overrides.
+    @Mixin(FlatChunkGenerator.class)
+    public abstract static class Flat {
+        @Inject(method = "createStructurePlacementCalculator", at = @At("HEAD"), cancellable = true)
+        private void infinity$selectFlatStructures(RegistryWrapper<StructureSet> sets, NoiseConfig noise, long seed,
+                                                  CallbackInfoReturnable<StructurePlacementCalculator> cir) {
+            var generator = (FlatChunkGenerator) (Object) this;
+            var rules = SeedWorldgen.get(generator);
+            if (rules != null) cir.setReturnValue(rules.createCalculator(sets, noise, generator.getBiomeSource()));
         }
     }
 }

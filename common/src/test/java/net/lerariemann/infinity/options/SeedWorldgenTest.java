@@ -1,6 +1,11 @@
 package net.lerariemann.infinity.options;
 
 import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
+import net.lerariemann.infinity.world.MacroChunkPlanner;
+import net.lerariemann.infinity.world.PlannerChunkGenerator;
+import net.lerariemann.infinity.world.PlannerIndexTest;
+import net.lerariemann.infinity.world.PlannerTemplate;
 import com.mojang.serialization.Lifecycle;
 import net.minecraft.Bootstrap;
 import net.minecraft.SharedConstants;
@@ -51,6 +56,10 @@ public final class SeedWorldgenTest {
         filtersMixedSetsAndRescalesPlacement();
         persistsOnlyExplicitlyEnabledWorlds();
         coversFlatPlacementOverride();
+        plansNegativeCoordinatesDeterministically();
+        plansMultiChunkOwnership();
+        parsesPlannerTemplateConfig();
+        PlannerIndexTest.run();
         System.out.println("SeedWorldgen tests passed");
     }
 
@@ -256,6 +265,44 @@ public final class SeedWorldgenTest {
             }
         }
         throw new AssertionError("flat placement override bypasses seed_worldgen");
+    }
+
+    private static void plansNegativeCoordinatesDeterministically() {
+        var planner = new MacroChunkPlanner(8, 7, 1234L);
+        var a = planner.plan(-9, 0, 370037L);
+        var b = planner.plan(-9, 0, 370037L);
+        var edgeWest = planner.plan(-1, 0, 370037L);
+        var edgeEast = planner.plan(0, 0, 370037L);
+        expect(a.equals(b), "planner must be deterministic");
+        expect(a.localX() == 7 && a.macroX() == -2, "negative coordinates must use floor division");
+        expect(edgeWest.eastWest() && edgeEast.eastWest(), "macro boundary must keep a continuous route");
+        expect(a.variant() >= 0 && a.variant() < 7, "variant must stay in profile bounds");
+        expect(a.regionVariant() >= 0 && a.regionVariant() < 7, "region variant must stay in profile bounds");
+    }
+
+    private static void plansMultiChunkOwnership() {
+        expect(PlannerChunkGenerator.ownerChunk(-1, 4) == -4, "multi-chunk ownership must use floor division");
+        expect(PlannerChunkGenerator.ownerChunk(3, 4) == 0, "chunks in one footprint must share an owner");
+        expect(PlannerChunkGenerator.ownerChunk(4, 4) == 4, "next footprint must start at its boundary");
+    }
+
+    private static void parsesPlannerTemplateConfig() {
+        var template = PlannerTemplate.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("""
+                {"path":"test:landmark","role":"landmark","anchor":"region","size_x":4,
+                "size_z":3,"offset":[2,1,4],"rotation":"clockwise_90","mirror":"front_back","stage":"features",
+                "profile":{"biomes":["sublimity:shallows"],"sequence":"descent/2"},
+                "layer":2,"chance":0.25}
+                """)).result().orElseThrow();
+        expect(template.role() == PlannerTemplate.Role.LANDMARK, "template role must decode");
+        expect(template.anchor() == PlannerTemplate.Anchor.REGION, "template anchor must decode");
+        expect(template.sizeX() == 4 && template.sizeZ() == 3, "template footprint must decode");
+        expect(template.offsetX() == 2 && template.offsetY() == 1 && template.offsetZ() == 4,
+                "template offset must decode");
+        expect(template.profile().biomes().contains("sublimity:shallows"), "template biome profile must decode");
+        expect(template.profile().sequenceGroup().equals("descent") && template.profile().sequenceIndex() == 2,
+                "template sequence profile must decode");
+        expect(template.stage() == PlannerTemplate.Stage.FEATURES, "template stage must decode");
+        expect(template.layer() == 2 && template.chance() == 0.25, "template placement options must decode");
     }
 
     private static void expectInvalid(Runnable action, String messagePart) {

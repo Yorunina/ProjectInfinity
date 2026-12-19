@@ -15,11 +15,13 @@ import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.RegistryOps;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.registry.entry.RegistryEntryList;
 import net.minecraft.structure.StructureSet;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.EmptyBlockView;
 import net.minecraft.world.dimension.DimensionOptions;
+import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.source.BiomeSource;
 import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.chunk.FlatChunkGenerator;
@@ -29,6 +31,7 @@ import net.minecraft.world.gen.chunk.placement.StructurePlacement;
 import net.minecraft.world.gen.chunk.placement.StructurePlacementCalculator;
 import net.minecraft.world.gen.chunk.placement.StructurePlacementType;
 import net.minecraft.world.gen.noise.NoiseConfig;
+import net.minecraft.world.gen.structure.Structure;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -37,7 +40,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /** Immutable generation rules owned by one opted-in dimension's chunk generator. */
@@ -45,8 +50,13 @@ public final class SeedWorldgen {
     public static final String FILE_NAME = "seed_worldgen.json";
     private final SeedWorldgenSpec spec;
     private final @Nullable BlockState ore;
+    private final Set<Structure> unrestricted;
+    private final RegistryEntryList<Biome> localBiomes;
 
-    private SeedWorldgen(SeedWorldgenSpec spec, @Nullable BlockState ore) {
+    private SeedWorldgen(SeedWorldgenSpec spec, @Nullable BlockState ore, Set<Structure> unrestricted,
+                         Set<RegistryEntry<Biome>> biomes) {
+        this.unrestricted = Set.copyOf(unrestricted);
+        this.localBiomes = RegistryEntryList.of(unrestricted.isEmpty() ? List.of() : List.copyOf(biomes));
         this.spec = spec;
         this.ore = ore;
     }
@@ -66,7 +76,7 @@ public final class SeedWorldgen {
     public static JsonObject prepare(JsonElement input, ChunkGenerator generator, DynamicRegistryManager registries) {
         var spec = SeedWorldgenSpec.create(input, ThreadLocalRandom.current().nextLong());
         validateGenerator(generator, spec, input.getAsJsonObject());
-        var saved = resolve(spec, registries).spec.toJson();
+        var saved = resolve(spec, registries, generator.getBiomeSource()).spec.toJson();
         if (generator.getClass() == FlatChunkGenerator.class) {
             saved.remove("attempts");
             saved.remove("size");
@@ -80,7 +90,7 @@ public final class SeedWorldgen {
             var data = JsonParser.parseReader(reader);
             var spec = SeedWorldgenSpec.read(data);
             validateGenerator(generator, spec, data.getAsJsonObject());
-            return resolve(spec, registries);
+            return resolve(spec, registries, generator.getBiomeSource());
         } catch (NoSuchFileException e) {
             return null;
         } catch (IOException | JsonParseException | IllegalArgumentException e) {
@@ -132,22 +142,27 @@ public final class SeedWorldgen {
         }
     }
 
-    static SeedWorldgen resolve(SeedWorldgenSpec spec, DynamicRegistryManager registries) {
+    static SeedWorldgen resolve(SeedWorldgenSpec spec, DynamicRegistryManager registries, BiomeSource source) {
+        Set<Structure> unrestricted = new HashSet<>();
+        Set<RegistryEntry<Biome>> biomes = spec.biomeFallback() ? source.getBiomes() : Set.of();
         if (!spec.structures().isEmpty()) {
             var structures = registries.get(RegistryKeys.STRUCTURE);
             for (Identifier id : spec.structures()) {
-                if (!structures.containsId(id)) {
+                var structure = structures.get(id);
+                if (structure == null) {
                     throw new IllegalArgumentException("seed_worldgen.structures: unknown structure " + id);
                 }
-            }
-            var missing = new HashSet<>(spec.structures());
-            registries.get(RegistryKeys.STRUCTURE_SET).stream().forEach(set ->
-                    set.structures().forEach(entry -> entry.structure().getKey().ifPresent(key -> missing.remove(key.getValue()))));
-            if (!missing.isEmpty()) {
-                throw new IllegalArgumentException("seed_worldgen.structures: no structure set for " + missing);
+                var valid = structure.getValidBiomes();
+                if (!biomes.isEmpty() && valid.size() > 0 && valid.stream().noneMatch(biomes::contains)) {
+                    unrestricted.add(structure);
+                }
             }
         }
-        return new SeedWorldgen(spec, spec.ore() == null ? null : resolveOre(spec.ore()));
+        return new SeedWorldgen(spec, spec.ore() == null ? null : resolveOre(spec.ore()), unrestricted, biomes);
+    }
+
+    public RegistryEntryList<Biome> structureBiomes(Structure structure, RegistryEntryList<Biome> original) {
+        return unrestricted.contains(structure) ? localBiomes : original;
     }
 
     private static BlockState resolveOre(Identifier id) {
@@ -191,18 +206,29 @@ public final class SeedWorldgen {
     }
 
     public StructurePlacementCalculator createCalculator(RegistryWrapper<StructureSet> sets, NoiseConfig noise, BiomeSource biomes) {
-        return new SeedPlacementCalculator(noise, biomes, seed(), selectStructureSets(sets));
+        return new SeedPlacementCalculator(noise, biomes, this, selectStructureSets(sets));
     }
 
-    private static final class SeedPlacementCalculator extends StructurePlacementCalculator {
+    public static final class SeedPlacementCalculator extends StructurePlacementCalculator {
+        private final SeedWorldgen rules;
         private final Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selected;
 
-        private SeedPlacementCalculator(NoiseConfig noise, BiomeSource biomes, long seed,
+        private SeedPlacementCalculator(NoiseConfig noise, BiomeSource biomes, SeedWorldgen rules,
                                         Map<RegistryEntry<StructureSet>, RegistryEntry<StructureSet>> selected) {
             // The vanilla Stream factory uses zero for rings (flat worlds); noise worlds use their seed for both.
-            super(noise, biomes, seed, seed, selected.values().stream()
-                    .filter(entry -> StructurePlacementCalculator.hasValidBiome(entry.value(), biomes)).toList());
+            super(noise, biomes, rules.seed(), rules.seed(), selected.values().stream()
+                    .filter(entry -> hasValidBiome(entry.value(), biomes) || entry.value().structures().stream()
+                            .anyMatch(choice -> rules.unrestricted.contains(choice.structure().value()))).toList());
+            this.rules = rules;
             this.selected = Map.copyOf(selected);
+        }
+
+        public Set<RegistryEntry<Biome>> placementBiomes(Set<RegistryEntry<Biome>> original) {
+            if (rules.unrestricted.isEmpty()) return original;
+            // Vanilla indexes placements a second time, including concentric rings, by biome intersection.
+            var indexed = new HashSet<>(original);
+            for (var structure : rules.unrestricted) indexed.add(structure.getValidBiomes().get(0));
+            return indexed;
         }
 
         @Override

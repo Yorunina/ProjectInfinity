@@ -2,10 +2,6 @@ package net.lerariemann.infinity.options;
 
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
-import net.lerariemann.infinity.world.MacroChunkPlanner;
-import net.lerariemann.infinity.world.PlannerChunkGenerator;
-import net.lerariemann.infinity.world.PlannerIndexTest;
-import net.lerariemann.infinity.world.PlannerTemplate;
 import com.mojang.serialization.Lifecycle;
 import net.minecraft.Bootstrap;
 import net.minecraft.SharedConstants;
@@ -21,6 +17,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.biome.BiomeKeys;
+import net.minecraft.world.biome.source.CheckerboardBiomeSource;
 import net.minecraft.world.biome.source.FixedBiomeSource;
 import net.minecraft.world.gen.GenerationStep;
 import net.minecraft.world.gen.StructureTerrainAdaptation;
@@ -33,6 +30,10 @@ import net.minecraft.world.gen.chunk.placement.StructurePlacement;
 import net.minecraft.world.gen.chunk.placement.SpreadType;
 import net.minecraft.world.gen.noise.NoiseConfig;
 import net.minecraft.world.gen.structure.Structure;
+import net.lerariemann.infinity.world.MacroChunkPlanner;
+import net.lerariemann.infinity.world.PlannerChunkGenerator;
+import net.lerariemann.infinity.world.PlannerIndexTest;
+import net.lerariemann.infinity.world.PlannerTemplate;
 import net.minecraft.world.gen.structure.SwampHutStructure;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
@@ -111,7 +112,7 @@ public final class SeedWorldgenTest {
         sets.freeze();
         var registries = new DynamicRegistryManager.ImmutableImpl(List.of(structures, sets));
         String selected = MINIMAL.replace("[]", "[\"test:keep\"],\"density\":3,\"ore\":\"minecraft:diamond_ore\"");
-        var rules = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(selected), 5L), registries);
+        var rules = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(selected), 5L), registries, new FixedBiomeSource(plains));
         var wrapper = sets.getReadOnlyWrapper();
         var filtered = rules.selectStructureSets(wrapper);
         expect(filtered.size() == 1 && !filtered.containsKey(dropOnly), "sets without selected IDs must be omitted");
@@ -126,11 +127,14 @@ public final class SeedWorldgenTest {
         expect(scaled.getFrequency() == placement.getFrequency() && scaled.getSalt() == placement.getSalt()
                 && scaled.getFrequencyReductionMethod() == placement.getFrequencyReductionMethod()
                 && scaled.getExclusionZone().equals(placement.getExclusionZone()), "vanilla placement metadata changed");
-        for (String invalid : List.of("test:unknown", "test:no_set", "minecraft:air", "minecraft:water", "minecraft:spawner",
+        var unplaced = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(
+                selected.replace("test:keep", "test:no_set")), 5L), registries, new FixedBiomeSource(plains));
+        expect(unplaced.selectStructureSets(wrapper).isEmpty(), "registered structures without placements must not invent one");
+        for (String invalid : List.of("test:unknown", "minecraft:air", "minecraft:water", "minecraft:spawner",
                 "minecraft:not_registered")) {
             String json = invalid.startsWith("test:") ? selected.replace("test:keep", invalid)
                     : selected.replace("minecraft:diamond_ore", invalid);
-            expectInvalid(() -> SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(json), 5L), registries), invalid);
+            expectInvalid(() -> SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(json), 5L), registries, new FixedBiomeSource(plains)), invalid);
         }
         var noise = NoiseConfig.create(ChunkGeneratorSettings.createMissingSettings(),
                 lookup.getWrapperOrThrow(RegistryKeys.NOISE_PARAMETERS), 5L);
@@ -141,10 +145,26 @@ public final class SeedWorldgenTest {
         expect(calculator.getPlacements(keep).equals(List.of(calculator.getStructureSets().get(0).value().placement())),
                 "locate must use the same placement as generation");
         expect(calculator.getPlacements(drop).isEmpty(), "locate must not see filtered entries");
-        var incompatible = rules.createCalculator(wrapper, noise, new FixedBiomeSource(forest));
-        expect(incompatible.getStructureSets().isEmpty(), "vanilla biome compatibility must still gate candidate sets");
+        var woods = new FixedBiomeSource(forest);
+        var relaxed = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(selected), 5L), registries, woods);
+        var incompatible = relaxed.createCalculator(wrapper, noise, woods);
+        expect(incompatible.getStructureSets().size() == 1, "selected structure must survive a disjoint biome source");
+        var valid = keep.value().getValidBiomes();
+        expect(relaxed.structureBiomes(keep.value(), valid).contains(forest), "allow local biome for selected structure");
+        expect(!relaxed.structureBiomes(drop.value(), valid).contains(forest), "do not relax unselected structures");
+        expect(!valid.contains(forest), "global structure biome list changed");
+        var mixedSource = new CheckerboardBiomeSource(RegistryEntryList.of(plains, forest), 1);
+        var partial = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(selected), 5L), registries, mixedSource);
+        expect(partial.structureBiomes(keep.value(), valid) == valid, "one compatible biome must keep the original predicate");
+        var indexed = ((SeedWorldgen.SeedPlacementCalculator) incompatible).placementBiomes(woods.getBiomes());
+        expect(indexed.contains(plains) && !woods.getBiomes().contains(plains), "placement index must not modify biome source");
+        var legacy = JsonParser.parseString(selected).getAsJsonObject();
+        legacy.addProperty("seed", "5");
+        var strict = SeedWorldgen.resolve(SeedWorldgenSpec.read(legacy), registries, woods);
+        expect(strict.createCalculator(wrapper, noise, new FixedBiomeSource(forest)).getStructureSets().isEmpty(),
+                "saved dimensions without biome fallback must stay strict");
         var all = SeedWorldgen.resolve(SeedWorldgenSpec.create(JsonParser.parseString(selected.replace("\"test:keep\"",
-                "\"test:keep\",\"test:drop\"")), 5L), registries);
+                "\"test:keep\",\"test:drop\"")), 5L), registries, new FixedBiomeSource(plains));
         var allCalculator = all.createCalculator(wrapper, noise, new FixedBiomeSource(plains));
         var scaledExclusion = (RandomSpreadStructurePlacement) all.selectStructureSets(wrapper).get(dropOnly).value().placement();
         var originalExclusion = (RandomSpreadStructurePlacement) dropOnly.value().placement();
@@ -174,6 +194,7 @@ public final class SeedWorldgenTest {
                     {"natural_ores":false,"dungeons":false,"structures":["test:keep"],"density":3}
                     """);
             var saved = SeedWorldgen.prepare(input, flat, registries);
+            expect(SeedWorldgenSpec.read(saved).biomeFallback(), "new flat dimensions must retain biome fallback after reload");
             for (String key : List.of("natural_ores", "dungeons", "ore", "attempts", "size", "structures")) {
                 var invalid = input.getAsJsonObject().deepCopy();
                 switch (key) {

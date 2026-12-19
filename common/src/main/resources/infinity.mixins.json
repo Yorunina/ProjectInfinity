@@ -33,6 +33,8 @@
     "options.PlayerManagerMixin",
     "options.SeedChunkGeneratorMixin",
     "options.SeedChunkGeneratorMixin$Flat",
+    "options.SeedChunkGeneratorMixin$Locator",
+    "options.SeedChunkGeneratorMixin$Placements",
     "options.SeedFeatureMixin",
     "options.SeedFeatureMixin$FeatureFilter",
     "options.ServerWorldMixin",

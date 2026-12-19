@@ -11,7 +11,7 @@ import java.util.Set;
 
 /** Canonical on-disk payload for opted-in custom dimensions. The seed never goes through SNBT. */
 record SeedWorldgenSpec(long seed, boolean naturalOres, boolean dungeons, Set<Identifier> structures,
-                       int density, @Nullable Identifier ore, int attempts, int size) {
+                       int density, @Nullable Identifier ore, int attempts, int size, boolean biomeFallback) {
     private static final Set<String> INPUT_KEYS = Set.of(
             "natural_ores", "dungeons", "structures", "density", "ore", "attempts", "size");
 
@@ -39,7 +39,7 @@ record SeedWorldgenSpec(long seed, boolean naturalOres, boolean dungeons, Set<Id
 
     private static SeedWorldgenSpec parse(JsonObject data, long seed, boolean persisted) {
         for (String key : data.keySet()) {
-            if (!INPUT_KEYS.contains(key) && !(persisted && key.equals("seed"))) {
+            if (!INPUT_KEYS.contains(key) && !(persisted && (key.equals("seed") || key.equals("biome_fallback")))) {
                 throw invalid(key, "unknown field");
             }
         }
@@ -51,7 +51,8 @@ record SeedWorldgenSpec(long seed, boolean naturalOres, boolean dungeons, Set<Id
         for (JsonElement element : structures.getAsJsonArray()) ids.add(id(element, "structures"));
         return new SeedWorldgenSpec(seed, naturalOres, dungeons, Set.copyOf(ids),
                 integer(data, "density", 1, 3), data.has("ore") ? id(data.get("ore"), "ore") : null,
-                integer(data, "attempts", 8, 32), integer(data, "size", 8, 32));
+                integer(data, "attempts", 8, 32), integer(data, "size", 8, 32),
+                !ids.isEmpty() && (!persisted || data.has("biome_fallback") && flag(data, "biome_fallback")));
     }
 
     JsonObject toJson() {
@@ -62,6 +63,7 @@ record SeedWorldgenSpec(long seed, boolean naturalOres, boolean dungeons, Set<Id
         JsonArray ids = new JsonArray();
         structures.stream().sorted().forEach(id -> ids.add(id.toString()));
         out.add("structures", ids);
+        if (biomeFallback) out.addProperty("biome_fallback", true);
         out.addProperty("density", density);
         if (ore != null) out.addProperty("ore", ore.toString());
         out.addProperty("attempts", attempts);

@@ -1,9 +1,11 @@
 package net.lerariemann.infinity.util.teleport;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
@@ -89,6 +91,166 @@ public interface PortalCreator {
         var settings = registries.get(RegistryKeys.CHUNK_GENERATOR_SETTINGS).getOrThrow(key);
         return ChunkGeneratorSettings.CODEC.encodeStart(RegistryOps.of(JsonOps.INSTANCE, registries), settings)
                 .getOrThrow(false, InfinityMod.LOGGER::error).toString();
+    }
+
+    static String seedNoiseSettings(MinecraftServer server, boolean islands, @Nullable String body, @Nullable String surface,
+                                     int seaLevel, boolean naturalOres, int islandScale, int islandDensity,
+                                     int islandThickness, int islandSpread) {
+        JsonObject settings = JsonParser.parseString(seedNoiseSettings(server, islands)).getAsJsonObject();
+        settings.addProperty("ore_veins_enabled", !islands && naturalOres);
+        if (islands) {
+            settings.add("default_fluid", blockState("minecraft:air"));
+            settings.addProperty("sea_level", 0);
+            settings.addProperty("aquifers_enabled", false);
+            JsonObject router = settings.getAsJsonObject("noise_router");
+            router.add("final_density", islandDensity(islandScale, islandDensity, islandThickness, islandSpread));
+        } else if (seaLevel != 0) {
+            settings.addProperty("sea_level", seaLevel);
+        }
+        if (body != null) {
+            settings.add("default_block", blockState(body));
+            replaceRock(settings.get("surface_rule"), body);
+        }
+        if (surface != null) {
+            JsonObject top = surfaceRule(surface);
+            JsonArray sequence = new JsonArray();
+            if (!islands) {
+                JsonObject above = new JsonObject();
+                above.addProperty("type", "minecraft:condition");
+                above.add("if_true", new JsonObject());
+                above.getAsJsonObject("if_true").addProperty("type", "minecraft:above_preliminary_surface");
+                above.add("then_run", top);
+                sequence.add(above);
+            } else {
+                sequence.add(top);
+            }
+            sequence.add(settings.get("surface_rule"));
+            JsonObject replacement = new JsonObject();
+            replacement.addProperty("type", "minecraft:sequence");
+            replacement.add("sequence", sequence);
+            settings.add("surface_rule", replacement);
+        }
+        return settings.toString();
+    }
+
+    private static JsonObject blockState(String id) {
+        JsonObject result = new JsonObject();
+        result.addProperty("Name", id);
+        return result;
+    }
+
+    private static JsonObject surfaceRule(String surface) {
+        JsonObject depth = new JsonObject();
+        depth.addProperty("type", "minecraft:stone_depth");
+        depth.addProperty("surface_type", "floor");
+        depth.addProperty("offset", 0);
+        depth.addProperty("add_surface_depth", false);
+        depth.addProperty("secondary_depth_range", 0);
+        JsonObject resultState = new JsonObject();
+        resultState.addProperty("Name", surface);
+        JsonObject block = new JsonObject();
+        block.addProperty("type", "minecraft:block");
+        block.add("result_state", resultState);
+        JsonObject condition = new JsonObject();
+        condition.addProperty("type", "minecraft:condition");
+        condition.add("if_true", depth);
+        condition.add("then_run", block);
+        return condition;
+    }
+
+    private static void replaceRock(JsonElement element, String body) {
+        if (!element.isJsonObject()) return;
+        JsonObject rule = element.getAsJsonObject();
+        String type = rule.has("type") ? rule.get("type").getAsString() : "";
+        if ("minecraft:sequence".equals(type)) {
+            for (JsonElement child : rule.getAsJsonArray("sequence")) replaceRock(child, body);
+        } else if ("minecraft:condition".equals(type)) {
+            replaceRock(rule.get("then_run"), body);
+        } else if ("minecraft:block".equals(type)) {
+            JsonObject result = rule.getAsJsonObject("result_state");
+            if (result != null && ("minecraft:stone".equals(result.get("Name").getAsString())
+                    || "minecraft:deepslate".equals(result.get("Name").getAsString()))) {
+                result.addProperty("Name", body);
+            }
+        }
+    }
+
+    private static JsonObject islandDensity(int scaleStep, int densityStep, int thicknessStep, int spreadStep) {
+        double scale = 256.0 / (96.0 * Math.pow(2.0, scaleStep / 4.0));
+        double threshold = 0.16 - 0.032 * densityStep;
+        double thickness = 13.0 + 2.0 * thicknessStep;
+        double spread = 10.0 * (4.0 + spreadStep);
+        JsonElement footprint = clamp(mul(3, add(-threshold, horizontal("minecraft:pillar_rareness", scale))), 1);
+        JsonElement shift = mul(spread, clamp(horizontal("minecraft:cave_layer", scale / 3.0), 0.65));
+        JsonObject height = new JsonObject();
+        height.addProperty("type", "minecraft:y_clamped_gradient");
+        height.addProperty("from_y", 0);
+        height.addProperty("to_y", 256);
+        height.addProperty("from_value", -112);
+        height.addProperty("to_value", 144);
+        JsonObject halfNegative = new JsonObject();
+        halfNegative.addProperty("type", "minecraft:half_negative");
+        halfNegative.add("argument", add(height, shift));
+        JsonObject distance = new JsonObject();
+        distance.addProperty("type", "minecraft:abs");
+        distance.add("argument", halfNegative);
+        JsonElement detail = clamp(mul(0.45, primitive("minecraft:end/base_3d_noise")), 0.22);
+        JsonElement shape = add(add(footprint, detail), mul(-1.0 / thickness, distance));
+        JsonObject interpolated = new JsonObject();
+        interpolated.addProperty("type", "minecraft:interpolated");
+        JsonObject blend = new JsonObject();
+        blend.addProperty("type", "minecraft:blend_density");
+        blend.add("argument", shape);
+        interpolated.add("argument", blend);
+        JsonObject squeeze = new JsonObject();
+        squeeze.addProperty("type", "minecraft:squeeze");
+        squeeze.add("argument", mul(0.64, interpolated));
+        return squeeze;
+    }
+
+    private static JsonPrimitive primitive(String value) {
+        return new JsonPrimitive(value);
+    }
+
+    private static JsonObject add(JsonElement first, JsonElement second) {
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "minecraft:add");
+        result.add("argument1", first);
+        result.add("argument2", second);
+        return result;
+    }
+
+    private static JsonObject add(double first, JsonElement second) {
+        return add(new JsonPrimitive(first), second);
+    }
+
+    private static JsonObject mul(double factor, JsonElement field) {
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "minecraft:mul");
+        result.addProperty("argument1", factor);
+        result.add("argument2", field);
+        return result;
+    }
+
+    private static JsonObject clamp(JsonElement field, double limit) {
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "minecraft:clamp");
+        result.add("input", field);
+        result.addProperty("min", -limit);
+        result.addProperty("max", limit);
+        return result;
+    }
+
+    private static JsonObject horizontal(String id, double scale) {
+        JsonObject noise = new JsonObject();
+        noise.addProperty("type", "minecraft:noise");
+        noise.addProperty("noise", id);
+        noise.addProperty("xz_scale", scale);
+        noise.addProperty("y_scale", 0);
+        JsonObject cache = new JsonObject();
+        cache.addProperty("type", "minecraft:cache_2d");
+        cache.add("argument", noise);
+        return cache;
     }
 
 
